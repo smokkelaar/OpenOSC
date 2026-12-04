@@ -73,6 +73,7 @@ const char *lineRole(Protocol p, bool first, const decoding::Settings &s) { // T
     case Protocol::Ws2812: return "DIN";
     case Protocol::Ir: return "IR";
     case Protocol::Mdio: return (s.channel == 0) == first ? "MDC" : "MDIO";
+    case Protocol::ControlPilot: return "CP";
     case Protocol::I2c: return (s.i2c.sdaChannel == 0) == first ? "SDA" : "SCL";
     case Protocol::Spi: return (s.spi.clockChannel == 0) == first ? "SCLK" : tr(TextId::DecoderDataLine);
     case Protocol::Can: return "RXD";
@@ -102,6 +103,7 @@ void DecoderProperties::layout() {
     case Protocol::Ws2812: add(R::Line); break;
     case Protocol::Ir: add(R::Line); break;
     case Protocol::Mdio: add(R::Line); break; // MDC's channel; MDIO on the other.
+    case Protocol::ControlPilot: add(R::Line); break;
     case Protocol::Can: for (R r : {R::CanSource, R::CanBitrate, R::SamplePoint, R::DataBitrate, R::DataSamplePoint}) add(r); break;
     case Protocol::Rs485: case Protocol::Dmx512: case Protocol::Modbus:
         add(R::Rs485Source);
@@ -112,15 +114,18 @@ void DecoderProperties::layout() {
         break;
     default: break;
     }
-    if (s.difference()) add(R::Difference);
+    if (s.protocol == Protocol::ControlPilot) { /* CP uses calibrated analog levels and an internal 0 V crossing. */ }
+    else if (s.difference()) add(R::Difference);
     else {
         const unsigned sources = s.sources();
         if (sources & 1) add(R::Threshold1);
         if (sources & 2) add(R::Threshold2);
     }
-    add(R::HysteresisMode);
-    if (s.hysteresis == decoding::Hysteresis::Manual) add(R::Hysteresis);
-    add(R::MinPulse);
+    if (s.protocol != Protocol::ControlPilot) {
+        add(R::HysteresisMode);
+        if (s.hysteresis == decoding::Hysteresis::Manual) add(R::Hysteresis);
+        add(R::MinPulse);
+    }
     if (s.enabled) add(R::SaveCsv);
 }
 void DecoderProperties::baudHint(const char *state) { std::snprintf(hint_, sizeof hint_, "%s", state ? state : ""); }

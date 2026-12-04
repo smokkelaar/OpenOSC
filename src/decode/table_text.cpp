@@ -6,6 +6,7 @@
 #include "openosc/decode/protocols/ws2812.hpp"
 #include "openosc/decode/protocols/ir.hpp"
 #include "openosc/decode/protocols/mdio.hpp"
+#include "openosc/decode/protocols/cp.hpp"
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -111,6 +112,12 @@ void describe(const ResultSet &set, unsigned index, char *id, unsigned idSize, c
     const auto &e = set.event(index);
     std::snprintf(id, idSize, "--");
     Writer w(data, dataWidth);
+    if (e.kind == CpStateEvent) {
+        const auto state = protocols::CpState(set.cpState);
+        std::snprintf(id, idSize, "%s", protocols::cpStateName(state));
+        w.add("%s", protocols::cpStateShortDescription(state));
+        return;
+    }
     if (e.flags & DecodeEvent::Continued) w.add("+");
     switch (e.kind) {
     case UartBreak: case DmxBreak: w.add("BREAK"); return;
@@ -169,6 +176,7 @@ const char *kindName(uint8_t kind) {
     case IrFragment: return "IR fragment";
     case MdioFrame: return "MDIO frame";
     case MdioFragment: return "MDIO fragment";
+    case CpStateEvent: return "IEC 61851 CP state";
     default: return "event";
     }
 }
@@ -285,6 +293,22 @@ void qualityLine(const ResultSet &set, Writer &w) {
 void protocolLine(const ResultSet &set, unsigned index, const Settings &s, unsigned n, Writer &w) {
     const auto &e = set.event(index);
     if (e.kind == CanFrame) { canLine(set, index, s, n, w); return; }
+    if (e.kind == CpStateEvent) {
+        if (n == 0) w.add("%s", protocols::cpStateDescription(protocols::CpState(set.cpState)));
+        else if (n == 1) {
+            if (set.cpHasPwm && set.cpFrequencyMilliHz >= 800000 && set.cpFrequencyMilliHz <= 1200000) {
+                if (set.cpDutyPermille >= 30 && set.cpDutyPermille <= 70)
+                    w.add("CP CH%u  duty %u.%u%%  ISO 15118 HLC", set.channel + 1u, set.cpDutyPermille / 10u, set.cpDutyPermille % 10u);
+                else if (set.cpCurrentMilliAmps)
+                    w.add("CP CH%u  duty %u.%u%%  max %lu mA", set.channel + 1u, set.cpDutyPermille / 10u,
+                          set.cpDutyPermille % 10u, static_cast<unsigned long>(set.cpCurrentMilliAmps));
+                else w.add("CP CH%u duty %u.%u%% invalid range", set.channel + 1u, set.cpDutyPermille / 10u, set.cpDutyPermille % 10u);
+            }
+            else if (set.cpHasPwm) w.add("CP CH%u PWM present; capture too short for frequency", set.channel + 1u);
+            else w.add("CP CH%u  DC level; no PWM detected", set.channel + 1u);
+        }
+        return;
+    }
     if (n == 0) {
         switch (protocolOf(e.kind)) {
         case 1: {
@@ -507,6 +531,7 @@ void TableText::label(const ResultSet &set, unsigned index, char *out, unsigned 
     else if (e.kind == IrNecRepeat) std::snprintf(out, capacity, "RPT");
     else if (e.kind == MdioFrame && MdioDecoder::bits(e) == MdioDecoder::FrameBits)
         std::snprintf(out, capacity, "%s:%c%02X", id, MdioDecoder::direction(e) ? MdioDecoder::direction(e) : '?', MdioDecoder::reg(e));
+    else if (e.kind == CpStateEvent) std::snprintf(out, capacity, "%s", protocols::cpStateLabel(protocols::CpState(set.cpState)));
     else if (hasId) std::snprintf(out, capacity, "%s", id);
     else { // The first element, or the whole data word ("fragment" fits as "fragme~": shown as "..").
         if (char *space = std::strchr(data, ' ')) *space = 0;
@@ -600,6 +625,35 @@ bool TableText::detail(const ResultSet &set, unsigned index, const Settings &s, 
     return true;
 }
 void TableText::info(const Settings &s, const ResultSet *shown, const ResultSet *building, const Counters &c, Line &out) {
+    if (s.protocol == Protocol::ControlPilot) {
+        Writer cp(out, InfoWidth);
+        if (!shown || shown->status != DecodeStatus::Done) {
+            cp.add("CP waiting for signal");
+            return;
+        }
+        if (!shown->cpValid) {
+            cp.add("CP state unknown");
+            return;
+        }
+        if (shown->cpHasPwm && shown->cpFrequencyMilliHz >= 800000 && shown->cpFrequencyMilliHz <= 1200000) {
+            if (shown->cpDutyPermille >= 30 && shown->cpDutyPermille <= 70) {
+                cp.add("CP %u.%u%% HLC (digital)", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
+            } else if (shown->cpCurrentMilliAmps) {
+                const uint32_t current = shown->cpCurrentMilliAmps;
+                // IEC 61851 PWM advertises a current limit per phase. Show nominal power estimates
+                // for both common AC configurations; the CP wire cannot identify the phase count.
+                const uint32_t onePhaseDeciKw = (current * 230u + 50000u) / 100000u;
+                const uint32_t threePhaseDeciKw = (current * 690u + 50000u) / 100000u;
+                cp.add("CP %u.%u%% %lu.%luA max ~%lu.%lu/%lu.%lu kW (1p/3p)",
+                       shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u,
+                       static_cast<unsigned long>(current / 1000u), static_cast<unsigned long>((current % 1000u) / 100u),
+                       static_cast<unsigned long>(onePhaseDeciKw / 10u), static_cast<unsigned long>(onePhaseDeciKw % 10u),
+                       static_cast<unsigned long>(threePhaseDeciKw / 10u), static_cast<unsigned long>(threePhaseDeciKw % 10u));
+            } else cp.add("CP %u.%u%% current out of range", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
+        } else if (shown->cpHasPwm) cp.add("CP PWM %u.%u%% (frequency invalid)", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
+        else cp.add("CP no PWM; current not advertised");
+        return;
+    }
     // Words in their place in the line, each a priority: Must (the state, EXPORT, cov and every quality
     // word) always; Rate, Events, Skip, Age only while they fit InfoWidth. Short of room, step by step:
     // the quality counts capped (99+), then left out, then every Must word in its short form.

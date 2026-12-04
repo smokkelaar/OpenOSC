@@ -1,6 +1,7 @@
 #include "openosc/application/controller.hpp"
 #include "openosc/i18n/text.hpp"
 #include "openosc/platform/input.hpp"
+#include "openosc/decode/protocols/cp.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,78 @@
 // The protocol decoder on the Scope (docs/SCOPE_PROTOCOL_DECODERS_PLAN.md §4.4): its settings
 // panel, the keys of its own screens (Split, Decoder only) and what the view shows of the job.
 namespace openosc {
+namespace {
+void cpTimeText(uint64_t timestampUs, char *out, size_t capacity) {
+    const uint64_t totalMs = timestampUs / 1000u;
+    const uint32_t seconds = uint32_t(totalMs / 1000u);
+    const uint32_t hours = seconds / 3600u, minutes = (seconds / 60u) % 60u, secs = seconds % 60u;
+    std::snprintf(out, capacity, "T+%02lu:%02lu:%02lu.%03lu", static_cast<unsigned long>(hours),
+                  static_cast<unsigned long>(minutes), static_cast<unsigned long>(secs),
+                  static_cast<unsigned long>(totalMs % 1000u));
+}
+void cpVoltageText(int32_t mv, char *out, size_t capacity) {
+    const uint32_t absMv = uint32_t(mv < 0 ? -int64_t(mv) : mv);
+    const uint32_t tenths = (absMv + 50u) / 100u;
+    std::snprintf(out, capacity, "%c%lu.%luV", mv < 0 ? '-' : '+', static_cast<unsigned long>(tenths / 10u),
+                  static_cast<unsigned long>(tenths % 10u));
+}
+uint32_t cpCurrentFromDuty(uint16_t duty) {
+    if (duty >= 80 && duty < 100) return 6000;
+    if (duty >= 100 && duty <= 850) return uint32_t(duty) * 60u;
+    if (duty > 850 && duty <= 960) return uint32_t(duty - 640u) * 250u;
+    if (duty > 960 && duty <= 970) return 80000;
+    return 0;
+}
+void cpHistoryRow(const decoding::CpHistoryEntry &entry, char *out, size_t capacity) {
+    char time[24], voltage[16];
+    cpTimeText(entry.timestampUs, time, sizeof time);
+    cpVoltageText(entry.positiveMv, voltage, sizeof voltage);
+    const char *state = decoding::protocols::cpStateName(entry.state);
+    if (!entry.hasPwm) std::snprintf(out, capacity, "%s  %s  %s  DC", time, state, voltage);
+    else if (const uint32_t current = cpCurrentFromDuty(entry.dutyPermille))
+        std::snprintf(out, capacity, "%s  %s  %s  %u.%u%%  %lu.%luA", time, state, voltage,
+                      entry.dutyPermille / 10u, entry.dutyPermille % 10u,
+                      static_cast<unsigned long>(current / 1000u),
+                      static_cast<unsigned long>((current % 1000u) / 100u));
+    else std::snprintf(out, capacity, "%s  %s  %s  PWM %u.%u%%", time, state, voltage,
+                       entry.dutyPermille / 10u, entry.dutyPermille % 10u);
+}
+void cpHistoryDetail(const decoding::CpHistoryEntry &entry, char (*out)[decoding::TableText::Capacity]) {
+    for (unsigned i = 0; i < 5; ++i) out[i][0] = 0;
+    const char *name = decoding::protocols::cpStateName(entry.state);
+    const char *description = decoding::protocols::cpStateShortDescription(entry.state);
+    char time[24], positive[16], negative[16];
+    cpTimeText(entry.timestampUs, time, sizeof time);
+    cpVoltageText(entry.positiveMv, positive, sizeof positive);
+    cpVoltageText(entry.negativeMv, negative, sizeof negative);
+    std::snprintf(out[0], decoding::TableText::Capacity, "State %s: %s", name, description);
+    std::snprintf(out[1], decoding::TableText::Capacity, "Time: %s (since scope start)", time);
+    std::snprintf(out[2], decoding::TableText::Capacity, "CP voltage levels: %s / %s", positive, negative);
+    if (!entry.hasPwm) {
+        std::snprintf(out[3], decoding::TableText::Capacity, "CP is DC: no PWM current limit is advertised");
+        return;
+    }
+    if (entry.dutyPermille >= 30 && entry.dutyPermille <= 70) {
+        std::snprintf(out[3], decoding::TableText::Capacity, "PWM ~1kHz %u.%u%%: HLC (ISO 15118)",
+                      entry.dutyPermille / 10u, entry.dutyPermille % 10u);
+        return;
+    }
+    const uint32_t current = cpCurrentFromDuty(entry.dutyPermille);
+    if (!current) {
+        std::snprintf(out[3], decoding::TableText::Capacity, "PWM ~1kHz, %u.%u%%; current range invalid",
+                      entry.dutyPermille / 10u, entry.dutyPermille % 10u);
+        return;
+    }
+    const uint32_t onePhaseDeciKw = (current * 230u + 50000u) / 100000u;
+    const uint32_t threePhaseDeciKw = (current * 690u + 50000u) / 100000u;
+    std::snprintf(out[3], decoding::TableText::Capacity, "PWM ~1kHz %u.%u%%; max %lu.%luA per phase",
+                  entry.dutyPermille / 10u, entry.dutyPermille % 10u,
+                  static_cast<unsigned long>(current / 1000u), static_cast<unsigned long>((current % 1000u) / 100u));
+    std::snprintf(out[4], decoding::TableText::Capacity, "Est. ~%lu.%lukW 1ph / %lu.%lukW 3ph at 230V",
+                  static_cast<unsigned long>(onePhaseDeciKw / 10u), static_cast<unsigned long>(onePhaseDeciKw % 10u),
+                  static_cast<unsigned long>(threePhaseDeciKw / 10u), static_cast<unsigned long>(threePhaseDeciKw % 10u));
+}
+} // namespace
 bool ApplicationController::decoderScreen() const {
     return uiReady_ && state_.mode == MeasurementMode::Oscilloscope && !state_.settingsOpen && panel_ == Panel::None &&
            prefs_.scope.decoder.enabled && prefs_.scope.decoder.view != decoding::View::Annotations;
@@ -122,9 +195,11 @@ __attribute__((noinline)) void ApplicationController::decoderPanelKeys(uint32_t 
 // Out of line: its buffers stay out of panelKeys' frame (on the deepest run() chain, test_stack_budget).
 __attribute__((noinline)) void ApplicationController::decoderKeys(uint32_t keys, uint32_t now) {
     if (holdKeys(keys, now)) return;
+    const bool controlPilot = prefs_.scope.decoder.protocol == decoding::Protocol::ControlPilot;
     if (keys & Keypad::F1) { decoderDetail_ = false; openDecoder(ui::DecoderProperties(prefs_.scope.decoder).index(ui::DecoderProperties::Row::Protocol)); return; }
     if (keys & Keypad::F2) { decoderDetail_ = false; openDecoder(ui::DecoderProperties(prefs_.scope.decoder).index(ui::DecoderProperties::Row::View)); return; }
-    if (keys & Keypad::F3) { jumpToEvent(now); return; }
+    if ((keys & Keypad::F3) && !controlPilot) { jumpToEvent(now); return; }
+    if ((keys & Keypad::F3) && controlPilot) return; // CP history rows have no retained raw frame to jump into.
     if (decoderDetail_ && (keys & (Keypad::F4 | Keypad::Menu))) { decoderDetail_ = false; return; } // Back to the table only.
     if (keys & Keypad::F4) {
         auto settings = prefs_.scope.decoder;
@@ -133,11 +208,20 @@ __attribute__((noinline)) void ApplicationController::decoderKeys(uint32_t keys,
         return;
     }
     const auto *shown = decoderResult();
-    const unsigned count = shown ? shown->count() : 0, page = view_.decodeTable().rows();
+    const unsigned count = controlPilot ? cpHistory_.size() : shown ? shown->count() : 0;
+    const unsigned page = view_.decodeTable().rows();
     if (!count) return;
     unsigned row = decoderRow_ < count ? decoderRow_ : count - 1;
     if (keys & Keypad::Menu) { decoderDetail_ = true; decoderLine_ = 0; return; }
     if (decoderDetail_) {
+        if (controlPilot) {
+            if (keys & Keypad::Up) row = row ? row - 1 : 0;
+            if (keys & Keypad::Down) row = row + 1 < count ? row + 1 : count - 1;
+            if (keys & Keypad::Left) row = row > page ? row - page : 0;
+            if (keys & Keypad::Right) row = row + page < count ? row + page : count - 1;
+            decoderRow_ = uint16_t(row);
+            return;
+        }
         if (keys & Keypad::Up) decoderLine_ = uint16_t(decoderLine_ ? decoderLine_ - 1 : 0);
         if (keys & Keypad::Down) {
             decoding::TableText::Line line; // Scrolled while a page more is there.
@@ -246,7 +330,50 @@ void ApplicationController::showDecoder(uint32_t now) {
     const auto &results = decoder_.results();
     decoderRate_.update(results.revision(), results.published() != nullptr, now);
     const auto *shown = decoderResult();
-    const unsigned count = shown ? shown->count() : 0;
+    const bool controlPilot = settings.protocol == decoding::Protocol::ControlPilot;
+    if (controlPilot) {
+        const uint32_t settingsHash = settings.hash();
+        if (cpHistorySettingsHash_ != settingsHash) {
+            cpHistory_.reset();
+            cpHistorySettingsHash_ = settingsHash;
+            cpHistoryLastRecordValid_ = false;
+            decoderRow_ = 0;
+        }
+        const auto *latest = results.published();
+        if (latest && latest->status == decoding::DecodeStatus::Done && latest->settingsHash() == settingsHash) {
+            const auto &key = latest->key();
+            if (!cpHistoryLastRecordValid_ || key.generation != cpHistoryLastGeneration_ || key.sequence != cpHistoryLastSequence_ ||
+                key.timestampUs != cpHistoryLastTimestampUs_) {
+                const unsigned oldCount = cpHistory_.size();
+                const bool followingLatest = !oldCount || decoderRow_ >= oldCount - 1;
+                const auto oldRevision = cpHistory_.revision();
+                decoding::CpHistoryEntry sample;
+                sample.timestampUs = key.timestampUs;
+                sample.positiveMv = int16_t(std::clamp<int32_t>(latest->cpTopMv, int32_t(-32768), int32_t(32767)));
+                sample.negativeMv = int16_t(std::clamp<int32_t>(latest->cpBottomMv, int32_t(-32768), int32_t(32767)));
+                sample.dutyPermille = latest->cpDutyPermille;
+                sample.hasPwm = latest->cpHasPwm;
+                sample.state = latest->cpValid ? decoding::protocols::CpState(latest->cpState) : decoding::protocols::CpState::Unknown;
+                cpHistory_.observe(sample); // Two adjacent captures must agree before it is logged.
+                cpHistoryLastGeneration_ = key.generation; cpHistoryLastSequence_ = key.sequence;
+                cpHistoryLastTimestampUs_ = key.timestampUs;
+                cpHistoryLastRecordValid_ = true;
+                if (cpHistory_.revision() != oldRevision) {
+                    if (followingLatest) decoderRow_ = uint16_t(cpHistory_.size() - 1);
+                    else if (oldCount == decoding::CpHistory::Capacity && decoderRow_) --decoderRow_;
+                }
+            }
+        }
+        for (unsigned i = 0; i < decoding::CpHistory::Capacity; ++i) {
+            if (i < cpHistory_.size()) cpHistoryRow(cpHistory_.at(i), cpHistoryRows_[i], sizeof cpHistoryRows_[i]);
+            else cpHistoryRows_[i][0] = 0;
+        }
+        if (cpHistory_.size()) cpHistoryDetail(cpHistory_.at(decoderRow_ < cpHistory_.size() ? decoderRow_ : cpHistory_.size() - 1), cpHistoryDetails_);
+        else for (auto &line : cpHistoryDetails_) line[0] = 0;
+    } else if (cpHistorySettingsHash_ || cpHistoryLastRecordValid_) {
+        cpHistory_.reset(); cpHistorySettingsHash_ = 0; cpHistoryLastRecordValid_ = false;
+    }
+    const unsigned count = controlPilot ? cpHistory_.size() : shown ? shown->count() : 0;
     if (decoderRow_ >= count) decoderRow_ = uint16_t(count ? count - 1 : 0);
     if (!count) decoderDetail_ = false;
     decoding::TableText::Counters counters;
@@ -256,10 +383,33 @@ void ApplicationController::showDecoder(uint32_t now) {
     counters.exporting = decoder_.results().held(); // The decoder waits for an export (EXPORT).
     decoding::TableText::Line info;
     decoding::TableText::info(decoder_.settings(), shown, decoder_.decoding(), counters, info);
+    if (controlPilot) {
+        const uint8_t state = shown && shown->status == decoding::DecodeStatus::Done && shown->cpValid
+            ? shown->cpState : 0xFF;
+        const bool changed = !cpDisplayInfoReady_ || state != cpDisplayState_;
+        if (changed || uint32_t(now - cpDisplayAt_) >= 500) {
+            std::snprintf(cpDisplayInfo_, sizeof cpDisplayInfo_, "%s", info);
+            cpDisplayAt_ = now;
+            cpDisplayState_ = state;
+            cpDisplayInfoReady_ = true;
+        }
+        std::snprintf(info, sizeof info, "%s", cpDisplayInfo_);
+        if (decoderDetail_ && cpHistory_.size()) {
+            const auto &entry = cpHistory_.at(decoderRow_);
+            std::snprintf(info, sizeof info, "State %s: %s", decoding::protocols::cpStateName(entry.state),
+                          decoding::protocols::cpStateShortDescription(entry.state));
+        }
+    } else {
+        cpDisplayInfoReady_ = false;
+    }
     ui::DecodeTable::Content table;
     table.set = shown; table.sets = &results; table.revision = results.revision(); table.selected = decoderRow_;
-    table.empty = tr(decoding::TableText::empty(shown, decoder_.running()));
+    table.empty = controlPilot ? "Waiting for two matching CP captures" : tr(decoding::TableText::empty(shown, decoder_.running()));
     table.settings = &decoder_.settings(); table.detail = decoderDetail_; table.detailLine = decoderLine_;
+    if (controlPilot) {
+        table.history = cpHistoryRows_; table.historyDetail = cpHistoryDetails_;
+        table.historyCount = cpHistory_.size(); table.historyDetailCount = 5; table.historyRevision = cpHistory_.revision();
+    }
     view_.decoderResults(table, info, view_.traceDrawn() ? shown : nullptr);
 }
 } // namespace openosc

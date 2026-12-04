@@ -104,7 +104,8 @@ void ApplicationController::refreshSoftKeys() {
         const auto &d = prefs_.scope.decoder;
         keys.keys[0] = {TextId::MsgProtocol, ui::DecoderProperties::protocolName(d.protocol), true};
         keys.keys[1] = {TextId::MsgView, views[unsigned(d.view) < 3 ? unsigned(d.view) : 0], true};
-        keys.keys[2] = {TextId::MsgJump, data_.scopeHeld() ? ui::TextRef("HOLD") : ui::TextRef(TextId::MsgHoldOnly), data_.scopeHeld()};
+        const bool canJump = data_.scopeHeld() && d.protocol != decoding::Protocol::ControlPilot;
+        keys.keys[2] = {TextId::MsgJump, data_.scopeHeld() ? ui::TextRef("HOLD") : ui::TextRef(TextId::MsgHoldOnly), canJump};
         keys.keys[3] = decoderDetail_ ? ui::SoftKey{TextId::Back, TextId::MsgTable, true} : ui::SoftKey{TextId::WakeScope, "", true};
     } else { view_.softKeys(nullptr); return; }
     view_.softKeys(&keys);

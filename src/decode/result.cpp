@@ -9,6 +9,7 @@ void ResultSet::reset(const RecordKey &key, uint32_t settingsHash, Protocol prot
     samplesPerSecond = {}; triggerIndex = 0; triggered = false; window = 1;
     lines = 0; difference = hysteresisAuto = levelsKnown = measuring = false;
     thresholdMv[0] = thresholdMv[1] = 0; hysteresisMv[0] = hysteresisMv[1] = 0;
+    cpTopMv = cpBottomMv = 0; cpFrequencyMilliHz = cpCurrentMilliAmps = 0; cpDutyPermille = 0; cpState = 0; cpValid = cpHasPwm = false;
 }
 bool ResultSet::append(const DecodeEvent &event) {
     if (count_ >= Events) { ++lost_; return false; }

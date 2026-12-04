@@ -33,6 +33,7 @@
 #include "openosc/decode/workspace.hpp"
 #include "openosc/decode/record_rate.hpp"
 #include "openosc/decode/table_text.hpp"
+#include "openosc/decode/cp_history.hpp"
 #include "openosc/application/readout_scheduler.hpp"
 #include "openosc/application/run_mode_switch.hpp"
 #include "openosc/application/scope_auto_key.hpp"
@@ -451,6 +452,16 @@ private:
     uint16_t decoderRow_ = 0, decoderLine_ = 0; // The selected event; Detail's first line shown.
     bool decoderDetail_ = false;                  // MENU on a row: its Detail.
     decoding::RecordRate decoderRate_;
+    decoding::CpHistory cpHistory_;
+    char cpHistoryRows_[decoding::CpHistory::Capacity][decoding::TableText::Capacity]{};
+    char cpHistoryDetails_[5][decoding::TableText::Capacity]{};
+    uint32_t cpHistorySettingsHash_ = 0, cpHistoryLastGeneration_ = 0, cpHistoryLastSequence_ = 0;
+    uint64_t cpHistoryLastTimestampUs_ = 0;
+    bool cpHistoryLastRecordValid_ = false;
+    char cpDisplayInfo_[decoding::TableText::Capacity]{};
+    uint32_t cpDisplayAt_ = 0;
+    uint8_t cpDisplayState_ = 0xFF;
+    bool cpDisplayInfoReady_ = false;
     void scopeEditorKeys(uint32_t keys, uint32_t now);
     void measurementKeys(uint32_t keys, uint32_t now);
     void generatorEditorKeys(uint32_t keys, uint32_t now);

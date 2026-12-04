@@ -89,6 +89,7 @@ private:
     void beginSearchStream(); // A baud search's stream: searchCodes_, or CH1 - CH2 with searchHysteresisMv_.
     DecodeStatus beginStreams(const scope::FrameMetadata &metadata, ResultSet &set); // Each line's hysteresis, its stream.
     bool measure(const scope::FrameView &frame, const Budget &budget, uint32_t start); // Auto: the swing; true once read.
+    void finishControlPilot(const scope::FrameView &frame, ResultSet &set);
     unsigned scanBlock(const scope::FrameView &frame, uint32_t n); // Both lines' transitions, merged by index.
     void giveLevels(); // Two-line protocols: each line's first clear level, once known, before its transitions.
     void beginLine(ResultSet &set);                   // One line: started at its first known level.
@@ -115,6 +116,7 @@ private:
     bool measuring_ = false;
     DifferenceScale difference_;
     Transition transitions_[2 * PairBlock + 2], second_[PairBlock + 1];
+    uint16_t cpHistogram_[128]{}; // Downsampled, 2-code bins: full counts for narrow 5% HLC pulses, 256 B.
     uint32_t position_ = 0, generation_ = 1, lastSequence_ = 0, skipped_ = 0, block_ = ThresholdStream::Block;
     uint8_t lines_ = 1;                 // Streams of the protocol: 1, or 2 (I2C, SPI).
     bool levelGiven_[2] = {false, false};

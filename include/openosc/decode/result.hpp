@@ -79,6 +79,13 @@ public:
     uint32_t hysteresisMv[2] = {0, 0};
     // Auto: the swing is being measured (a bounded pass before the decode; `processed` counts it).
     bool measuring = false;
+    // IEC 61851 Control Pilot live summary. Voltages are at the probe tip; state values follow
+    // CpState in protocols/cp.hpp. Frequency is mHz and duty is permille.
+    int32_t cpTopMv = 0, cpBottomMv = 0;
+    uint32_t cpFrequencyMilliHz = 0, cpCurrentMilliAmps = 0;
+    uint16_t cpDutyPermille = 0;
+    uint8_t cpState = 0;
+    bool cpValid = false, cpHasPwm = false;
     uint32_t timeOrigin() const { return triggered ? triggerIndex : 0; }
 private:
     DecodeEvent events_[Events];

@@ -30,7 +30,9 @@ void fill(lv_layer_t *layer, const lv_area_t &area, uint32_t color) {
 }
 bool same(const DecodeTable::Content &a, const DecodeTable::Content &b) {
     return a.set == b.set && a.sets == b.sets && a.revision == b.revision && a.selected == b.selected && a.empty == b.empty &&
-           a.settings == b.settings && a.detail == b.detail && a.detailLine == b.detailLine;
+           a.settings == b.settings && a.detail == b.detail && a.detailLine == b.detailLine && a.history == b.history &&
+           a.historyDetail == b.historyDetail && a.historyCount == b.historyCount && a.historyDetailCount == b.historyDetailCount &&
+           a.historyRevision == b.historyRevision;
 }
 } // namespace
 void DecodeTable::create(lv_obj_t *parent) {
@@ -58,7 +60,7 @@ void DecodeTable::show(const Content &content, const char *info) {
     if (!object_) return;
     Content next = content;
     if (!next.empty) next.empty = "";
-    const unsigned count = next.set ? next.set->count() : 0;
+    const unsigned count = next.history ? next.historyCount : next.set ? next.set->count() : 0;
     if (count && next.selected >= count) next.selected = count - 1;
     unsigned first = first_;
     if (next.selected < first) first = next.selected;
@@ -98,6 +100,32 @@ void DecodeTable::draw(lv_event_t *event) {
     fill(layer, {area.x1, area.y1, area.x2, row(0) - 1}, table.panel_); // The info row (if any) and the header.
     if (rows.info) text(layer, table.info_, table.foreground_, left, area.y1, right);
     TableText::Line line;
+    if (c.history) {
+        const char *heading = !rows.info ? table.info_ : c.detail ? "Selected CP state details" : "Scope uptime       STATE  CP level  PWM / current";
+        text(layer, heading, table.muted_, left, header, right);
+        if (c.detail && c.historyDetail) {
+            for (unsigned r = 0; r < rows.events && r < c.historyDetailCount; ++r) {
+                const int y = row(r);
+                if (r == 0) fill(layer, {area.x1, y, area.x2, y + Row - 1}, table.foreground_);
+                const char *detail = c.historyDetail[r];
+                if (!detail[0]) break;
+                text(layer, detail, r == 0 ? table.background_ : table.foreground_, left, y, right);
+            }
+            return;
+        }
+        if (!c.historyCount) {
+            text(layer, c.empty, table.muted_, left, row(0), right);
+            return;
+        }
+        for (unsigned r = 0; r < rows.events && table.first_ + r < c.historyCount; ++r) {
+            const unsigned index = table.first_ + r;
+            const bool selected = index == c.selected;
+            const int y = row(r);
+            if (selected) fill(layer, {area.x1, y, area.x2, y + Row - 1}, table.foreground_);
+            text(layer, c.history[index], selected ? table.background_ : table.foreground_, left, y, right);
+        }
+        return;
+    }
     const auto unit = c.set ? TableText::unit(*c.set) : TableText::Unit{};
     TableText::header(c.set, unit, line);
     if (!rows.info) { // Split: the one title row, the time's unit and the info.

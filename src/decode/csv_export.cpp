@@ -17,6 +17,7 @@ exporting::CsvContext CsvExport::context(const ResultSet &set, const Settings &s
     };
     switch (set.protocol()) {
     case Protocol::Uart: case Protocol::Rs232: line("RX", set.channel, set.channel); break;
+    case Protocol::ControlPilot: line("CP", set.channel, set.channel); break;
     case Protocol::Lin: line("LIN", set.channel, set.channel); break;
     case Protocol::OneWire: line("DQ", set.channel, set.channel); break;
     case Protocol::Ws2812: line("DIN", set.channel, set.channel); break;

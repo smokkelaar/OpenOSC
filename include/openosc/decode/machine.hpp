@@ -1,5 +1,6 @@
 #pragma once
 #include "openosc/decode/protocols/can_fd.hpp"
+#include "openosc/decode/protocols/cp.hpp"
 #include "openosc/decode/protocols/dmx.hpp"
 #include "openosc/decode/protocols/i2c.hpp"
 #include "openosc/decode/protocols/ir.hpp"
@@ -58,6 +59,7 @@ private:
         protocols::Ws2812Decoder ws2812;
         protocols::IrDecoder ir;
         protocols::MdioDecoder mdio;
+        protocols::CpDecoder cp;
         Storage() {}
     };
     alignas(Storage) unsigned char storage_[sizeof(Storage)];

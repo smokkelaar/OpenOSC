@@ -34,6 +34,7 @@ enum Kind : uint8_t {
     IrFragment = 0xA2,   // Bursts before the record's first leader (Cut) or between frames (Framing).
     MdioFrame = 0xB0,    // Start .. the 16th data bit: PHY, register, op code (field), the data word.
     MdioFragment = 0xB1, // Bits before the record's first idle bit (Cut).
+    CpStateEvent = 0xC0, // IEC 61851 CP state plus live PWM / voltage summary.
 };
 constexpr unsigned protocolOf(uint8_t kind) { return kind >> 4; }
 // DecodeEvent::flags above the base ones (Open 0, Cut 1, Continued 2, Glitch 3). One bit may name a

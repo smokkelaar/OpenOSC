@@ -161,7 +161,7 @@ Header::Unit unitOf(Kind kind) {
 }
 } // namespace
 const char *decodeProtocolName(Protocol p) {
-    static constexpr const char *names[] = {"OFF", "UART", "I2C", "SPI", "LIN", "CAN", "RS232", "RS485", "DMX512", "ONEWIRE", "MODBUS", "WS2812", "IR", "MDIO"};
+    static constexpr const char *names[] = {"OFF", "UART", "I2C", "SPI", "LIN", "CAN", "RS232", "RS485", "DMX512", "ONEWIRE", "MODBUS", "WS2812", "IR", "MDIO", "CP"};
     static_assert(sizeof names / sizeof *names == unsigned(Protocol::Count), "a SCPI name per protocol");
     return unsigned(p) < unsigned(Protocol::Count) ? names[unsigned(p)] : "OFF";
 }

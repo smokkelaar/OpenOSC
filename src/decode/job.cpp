@@ -1,4 +1,5 @@
 #include "openosc/decode/job.hpp"
+#include "openosc/decode/protocols/cp.hpp"
 #include <cmath>
 
 namespace openosc::decoding {
@@ -63,7 +64,7 @@ DecodeStatus DecodeJob::prepare(const scope::FrameMetadata &m, ResultSet &set) {
     if (settings_.minPulseNs && m.samplesPerSecond.valid())
         minPulse_ = uint32_t(std::ceil(double(settings_.minPulseNs) * m.samplesPerSecond.value() / 1e9));
     const bool difference = settings_.difference();
-    const bool automatic = settings_.hysteresis == Hysteresis::Auto;
+    const bool automatic = settings_.hysteresis == Hysteresis::Auto && settings_.protocol != Protocol::ControlPilot;
     lines_ = difference ? 1 : uint8_t(sources == 3 ? 2 : 1);
     block_ = lines_ == 2 ? PairBlock : ThresholdStream::Block;
     set.lines = uint8_t(sources); set.difference = difference; set.hysteresisAuto = automatic;
@@ -77,7 +78,7 @@ DecodeStatus DecodeJob::prepare(const scope::FrameMetadata &m, ResultSet &set) {
         for (unsigned c = 0; c < 2; ++c) {
             if (!(sources >> c & 1)) continue;
             // The scale and the threshold itself now (Auto: its band is known once the swing is).
-            const int32_t threshold = settings_.threshold(c);
+            const int32_t threshold = settings_.protocol == Protocol::ControlPilot ? 0 : settings_.threshold(c);
             const auto codes = ThresholdCodes::of(m.channels[c], threshold, automatic ? 0 : settings_.hysteresisMv);
             if (codes.status != ThresholdCodes::Status::Ok)
                 return codes.status == ThresholdCodes::Status::NoScale ? DecodeStatus::NoScale : DecodeStatus::OutOfRange;
@@ -94,7 +95,7 @@ DecodeStatus DecodeJob::prepare(const scope::FrameMetadata &m, ResultSet &set) {
 // Each line's hysteresis (Auto: from the swing just measured; Manual: the setting) into the set, then
 // its stream from the record's first point.
 DecodeStatus DecodeJob::beginStreams(const scope::FrameMetadata &m, ResultSet &set) {
-    const bool automatic = settings_.hysteresis == Hysteresis::Auto;
+    const bool automatic = settings_.hysteresis == Hysteresis::Auto && settings_.protocol != Protocol::ControlPilot;
     const unsigned percent = Protocols::AutoHysteresisPercent;
     measuring_ = set.measuring = false;
     position_ = 0; set.processed = 0;
@@ -105,8 +106,8 @@ DecodeStatus DecodeJob::beginStreams(const scope::FrameMetadata &m, ResultSet &s
     } else {
         for (unsigned line = 0; line < lines_; ++line) {
             const unsigned c = lineChannel_[line];
-            const int32_t threshold = settings_.threshold(c);
-            uint32_t h = settings_.hysteresisMv;
+            const int32_t threshold = settings_.protocol == Protocol::ControlPilot ? 0 : settings_.threshold(c);
+            uint32_t h = settings_.protocol == Protocol::ControlPilot ? 200u : settings_.hysteresisMv;
             const auto codes = automatic ? ThresholdCodes::automatic(m.channels[c], threshold, ranges_[line].lowest(), ranges_[line].highest(), percent,
                                                                      Protocols::autoHysteresisFloorMv(settings_.protocol, threshold), h)
                                          : ThresholdCodes::of(m.channels[c], threshold, h);
@@ -151,6 +152,7 @@ bool DecodeJob::offer(scope::FrameLease &lease) {
                           : settings_.difference() ? 0u : settings_.channel);
     set.samplesPerSecond = m.samplesPerSecond; set.triggerIndex = m.triggerIndex; set.triggered = m.triggered;
     set.window = ProtocolMachine::window(m);
+    if (settings_.protocol == Protocol::ControlPilot) for (auto &count : cpHistogram_) count = 0;
     position_ = 0;
     const auto status = prepare(m, set);
     if (status != DecodeStatus::Decoding) { set.status = status; results_.publish(); return false; }
@@ -297,6 +299,14 @@ bool DecodeJob::step(const Budget &budget) {
     while (position_ < samples) {
         const uint32_t n = samples - position_ < block_ ? samples - position_ : block_;
         const unsigned count = scanBlock(frame, n);
+        if (settings_.protocol == Protocol::ControlPilot) {
+            auto cursor = frame.cursor(scope::Channel(settings_.channel), position_);
+            uint32_t point = position_;
+            cursor.run(n, [this, &point](int16_t code) {
+                if (!(point & 31u)) { auto &bin = cpHistogram_[unsigned(code + 128) >> 1]; if (bin != 0xFFFF) ++bin; }
+                ++point;
+            });
+        }
         if (lines_ == 2) giveLevels();
         else {
             beginLine(set);
@@ -311,9 +321,42 @@ bool DecodeJob::step(const Budget &budget) {
     if (position_ < samples) return true;
     if (lines_ == 2) { giveLevels(); decoder.finish(samples, set); }
     else finishLine(set, samples);
+    if (settings_.protocol == Protocol::ControlPilot) finishControlPilot(frame, set);
     set.initialLevel = int8_t(streams_[0].initialLevel());
     finishRecord(DecodeStatus::Done, budget.nowMs);
     return false;
+}
+void DecodeJob::finishControlPilot(const scope::FrameView &frame, ResultSet &set) {
+    const unsigned channel = settings_.channel;
+    const auto &scale = frame.metadata().channels[channel];
+    const uint32_t sampled = (frame.metadata().samples + 31) / 32;
+    const uint32_t rank = (sampled + 99) / 100; // Robust 1st and 99th percentiles of every 32nd point.
+    uint32_t seen = 0;
+    int lowCode = -128, highCode = 127;
+    for (unsigned i = 0; i < 128; ++i) if ((seen += cpHistogram_[i]) >= rank) { lowCode = int(i) * 2 - 127; break; }
+    seen = 0;
+    for (int i = 127; i >= 0; --i) if ((seen += cpHistogram_[unsigned(i)]) >= rank) { highCode = i * 2 - 127; break; }
+    double lowV = 0, highV = 0;
+    if (!scale.volts(int16_t(lowCode), lowV) || !scale.volts(int16_t(highCode), highV)) return;
+    set.cpBottomMv = int32_t(std::lround(lowV * 1000));
+    set.cpTopMv = int32_t(std::lround(highV * 1000));
+    const bool pwm = set.cpBottomMv < -6000 && set.cpTopMv > 1500;
+    set.cpHasPwm = pwm;
+    const int32_t top = set.cpTopMv;
+    const auto state = protocols::cpStateFromLevels(top, set.cpBottomMv);
+    set.cpState = uint8_t(state);
+    set.cpValid = state != protocols::CpState::Unknown;
+    if (pwm && set.cpFrequencyMilliHz >= 800000 && set.cpFrequencyMilliHz <= 1200000 && set.cpDutyPermille >= 30 && set.cpDutyPermille <= 970) {
+        const unsigned d = set.cpDutyPermille;
+        if (d >= 80 && d < 100) set.cpCurrentMilliAmps = 6000;
+        else if (d >= 100 && d <= 850) set.cpCurrentMilliAmps = d * 60;
+        else if (d > 850 && d <= 960) set.cpCurrentMilliAmps = (d - 640) * 250;
+        else if (d > 960 && d <= 970) set.cpCurrentMilliAmps = 80000;
+    }
+    DecodeEvent event;
+    event.kind = protocols::CpStateEvent; event.first = 0; event.last = frame.metadata().samples;
+    event.field = uint32_t(state); event.aux = set.cpDutyPermille;
+    set.append(event);
 }
 void DecodeJob::finishRecord(DecodeStatus status, uint32_t nowMs) {
     auto &set = results_.building();

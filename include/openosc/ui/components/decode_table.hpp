@@ -26,6 +26,10 @@ public:
         const decoding::Settings *settings = nullptr; // Detail's thresholds and formats (the job's, in force).
         bool detail = false;
         unsigned detailLine = 0;                  // Detail: its first line shown.
+        const char (*history)[decoding::TableText::Capacity] = nullptr; // Optional custom rows (CP log).
+        const char (*historyDetail)[decoding::TableText::Capacity] = nullptr; // Detail for selected custom row.
+        unsigned historyCount = 0, historyDetailCount = 0;
+        uint32_t historyRevision = 0;
     };
     void create(lv_obj_t *parent);
     void colors(const Theme &theme);
