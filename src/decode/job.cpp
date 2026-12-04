@@ -303,7 +303,7 @@ bool DecodeJob::step(const Budget &budget) {
             auto cursor = frame.cursor(scope::Channel(settings_.channel), position_);
             uint32_t point = position_;
             cursor.run(n, [this, &point](int16_t code) {
-                if (!(point & 31u)) { auto &bin = cpHistogram_[unsigned(code + 128) >> 1]; if (bin != 0xFFFF) ++bin; }
+                if (protocols::cpSamplePoint(point)) { auto &bin = cpHistogram_[unsigned(code + 128) >> 1]; if (bin != 0xFFFF) ++bin; }
                 ++point;
             });
         }
@@ -330,7 +330,7 @@ void DecodeJob::finishControlPilot(const scope::FrameView &frame, ResultSet &set
     const unsigned channel = settings_.channel;
     const auto &scale = frame.metadata().channels[channel];
     const uint32_t sampled = (frame.metadata().samples + 31) / 32;
-    const uint32_t rank = (sampled + 99) / 100; // Robust 1st and 99th percentiles of every 32nd point.
+    const uint32_t rank = (sampled + 99) / 100; // Robust 1st and 99th percentiles of stratified samples (one per 32-point block).
     uint32_t seen = 0;
     int lowCode = -128, highCode = 127;
     for (unsigned i = 0; i < 128; ++i) if ((seen += cpHistogram_[i]) >= rank) { lowCode = int(i) * 2 - 127; break; }
@@ -346,13 +346,7 @@ void DecodeJob::finishControlPilot(const scope::FrameView &frame, ResultSet &set
     const auto state = protocols::cpStateFromLevels(top, set.cpBottomMv);
     set.cpState = uint8_t(state);
     set.cpValid = state != protocols::CpState::Unknown;
-    if (pwm && set.cpFrequencyMilliHz >= 800000 && set.cpFrequencyMilliHz <= 1200000 && set.cpDutyPermille >= 30 && set.cpDutyPermille <= 970) {
-        const unsigned d = set.cpDutyPermille;
-        if (d >= 80 && d < 100) set.cpCurrentMilliAmps = 6000;
-        else if (d >= 100 && d <= 850) set.cpCurrentMilliAmps = d * 60;
-        else if (d > 850 && d <= 960) set.cpCurrentMilliAmps = (d - 640) * 250;
-        else if (d > 960 && d <= 970) set.cpCurrentMilliAmps = 80000;
-    }
+    set.cpCurrentMilliAmps = pwm ? protocols::cpCurrentLimit(set.cpDutyPermille, set.cpFrequencyMilliHz) : 0;
     DecodeEvent event;
     event.kind = protocols::CpStateEvent; event.first = 0; event.last = frame.metadata().samples;
     event.field = uint32_t(state); event.aux = set.cpDutyPermille;

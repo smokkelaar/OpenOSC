@@ -11,6 +11,13 @@ const char *cpStateLabel(CpState state);
 const char *cpStateShortDescription(CpState state);
 const char *cpStateDescription(CpState state);
 
+// One sample per 32-point block, with a varying phase. Fixed stride aliases PWM
+// when its period is a multiple of 32 points and can miss an entire plateau.
+inline bool cpSamplePoint(uint32_t point) {
+    return (point & 31u) == (((point >> 5) * 2654435761u) >> 27);
+}
+uint32_t cpCurrentLimit(uint16_t dutyPermille, uint32_t frequencyMilliHz);
+
 // Measures the positive CP PWM from zero-crossing transitions. Voltage plateaus are sampled by
 // DecodeJob from the same raw record so the state is derived from both analog level and PWM.
 class CpDecoder final : public ProtocolDecoder {

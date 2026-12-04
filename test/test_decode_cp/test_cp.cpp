@@ -1,5 +1,8 @@
 #include "openosc/decode/cp_history.hpp"
 #include "openosc/decode/threshold.hpp"
+#include "openosc/decode/table_text.hpp"
+#include <cstring>
+#include <initializer_list>
 #include <unity.h>
 
 using namespace openosc::decoding;
@@ -85,11 +88,78 @@ void test_history_debounces_and_keeps_only_ten_transitions() {
         TEST_ASSERT_EQUAL(uint8_t(lastTen[i]), uint8_t(history.at(i).state));
 }
 
+void test_live_pwm_and_current_fit_the_screen_even_for_unknown_state() {
+    Settings settings;
+    settings.protocol = Protocol::ControlPilot;
+    ResultSet result;
+    result.reset(RecordKey{}, 0, Protocol::ControlPilot);
+    result.status = DecodeStatus::Done;
+    result.cpState = uint8_t(CpState::C);
+    result.cpValid = true;
+    result.cpHasPwm = true;
+    result.cpFrequencyMilliHz = 1000000;
+    TableText::Line text;
+    for (const unsigned duty : {160u, 267u, 850u, 960u, 970u}) {
+        result.cpDutyPermille = duty;
+        result.cpCurrentMilliAmps = cpCurrentLimit(duty, result.cpFrequencyMilliHz);
+        TableText::info(settings, &result, nullptr, {}, text);
+        TEST_ASSERT_NOT_NULL(std::strstr(text, "PWM "));
+        TEST_ASSERT_NOT_NULL(std::strstr(text, "A max/ph"));
+        TEST_ASSERT_TRUE(std::strlen(text) <= TableText::InfoWidth);
+    }
+    result.cpDutyPermille = 160;
+    result.cpCurrentMilliAmps = 9600;
+    TableText::info(settings, &result, nullptr, {}, text);
+    TEST_ASSERT_EQUAL_STRING("C PWM 16.0% 9.6A max/ph", text);
+    result.cpValid = false;
+    result.cpState = uint8_t(CpState::Unknown);
+    TableText::info(settings, &result, nullptr, {}, text);
+    TEST_ASSERT_EQUAL_STRING("UNK PWM 16.0% 9.6A max/ph", text);
+    result.cpDutyPermille = 50;
+    result.cpCurrentMilliAmps = 0;
+    TableText::info(settings, &result, nullptr, {}, text);
+    TEST_ASSERT_NOT_NULL(std::strstr(text, "HLC"));
+    result.cpHasPwm = false;
+    TableText::info(settings, &result, nullptr, {}, text);
+    TEST_ASSERT_NOT_NULL(std::strstr(text, "no PWM"));
+}
+
+void test_voltage_sampling_does_not_lock_to_pwm_phase() {
+    // Synthetic 1 kHz at 32 kSa/s: fixed stride 32 saw only the high plateau
+    // (or only low at a different trigger phase). Both must be measured.
+    for (unsigned phase = 0; phase < 32; ++phase) {
+        unsigned high = 0, low = 0;
+        for (unsigned point = 0; point < 32768; ++point) {
+            if (!cpSamplePoint(point)) continue;
+            if ((point + phase) % 32 < 5) ++high; else ++low;
+        }
+        TEST_ASSERT_EQUAL_UINT32(1024, high + low);
+        TEST_ASSERT_TRUE(high > 100 && high < 220);
+        TEST_ASSERT_TRUE(low > 800);
+    }
+}
+
+void test_current_limit_boundaries_and_invalid_frequency() {
+    TEST_ASSERT_EQUAL_UINT32(0, cpCurrentLimit(50, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(0, cpCurrentLimit(79, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(6000, cpCurrentLimit(80, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(9600, cpCurrentLimit(160, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(51000, cpCurrentLimit(850, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(52750, cpCurrentLimit(851, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(80000, cpCurrentLimit(960, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(80000, cpCurrentLimit(970, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(0, cpCurrentLimit(971, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(0, cpCurrentLimit(160, 2000000));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_voltage_levels_map_to_the_six_iec_states_only);
     RUN_TEST(test_state_windows_and_invalid_levels);
     RUN_TEST(test_pwm_duty_is_kept_separate_from_the_iec_state);
     RUN_TEST(test_history_debounces_and_keeps_only_ten_transitions);
+    RUN_TEST(test_live_pwm_and_current_fit_the_screen_even_for_unknown_state);
+    RUN_TEST(test_voltage_sampling_does_not_lock_to_pwm_phase);
+    RUN_TEST(test_current_limit_boundaries_and_invalid_frequency);
     return UNITY_END();
 }

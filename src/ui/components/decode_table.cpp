@@ -101,7 +101,7 @@ void DecodeTable::draw(lv_event_t *event) {
     if (rows.info) text(layer, table.info_, table.foreground_, left, area.y1, right);
     TableText::Line line;
     if (c.history) {
-        const char *heading = !rows.info ? table.info_ : c.detail ? "Selected CP state details" : "Scope uptime       STATE  CP level  PWM / current";
+        const char *heading = !rows.info ? table.info_ : c.detail ? "Selected CP state details" : "Uptime         State  CP high/low";
         text(layer, heading, table.muted_, left, header, right);
         if (c.detail && c.historyDetail) {
             for (unsigned r = 0; r < rows.events && r < c.historyDetailCount; ++r) {

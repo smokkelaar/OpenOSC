@@ -6,6 +6,7 @@ namespace openosc::decoding {
 struct CpHistoryEntry {
     uint64_t timestampUs = 0; // Scope uptime (monotonic), not wall-clock time.
     int16_t positiveMv = 0, negativeMv = 0;
+    uint32_t frequencyMilliHz = 0;
     uint16_t dutyPermille = 0;
     protocols::CpState state = protocols::CpState::Unknown;
     bool hasPwm = false;

@@ -1,6 +1,14 @@
 #include "openosc/decode/protocols/cp.hpp"
 
 namespace openosc::decoding::protocols {
+uint32_t cpCurrentLimit(uint16_t duty, uint32_t frequencyMilliHz) {
+    if (frequencyMilliHz < 800000 || frequencyMilliHz > 1200000) return 0;
+    if (duty >= 80 && duty < 100) return 6000;
+    if (duty >= 100 && duty <= 850) return uint32_t(duty) * 60u;
+    if (duty > 850 && duty <= 960) return uint32_t(duty - 640u) * 250u;
+    if (duty > 960 && duty <= 970) return 80000;
+    return 0;
+}
 CpState cpStateFromLevels(int32_t positiveMv, int32_t negativeMv) {
     // Broad IEC voltage windows, centered on the nominal +12/+9/+6/+3/0/-12 V levels.
     // A-D also require plausible DC plateaus or a negative PWM plateau; PWM never renames the state.
@@ -16,7 +24,7 @@ CpState cpStateFromLevels(int32_t positiveMv, int32_t negativeMv) {
     return CpState::Unknown;
 }
 const char *cpStateName(CpState s) {
-    static constexpr const char *names[] = {"?", "A", "B", "C", "D", "E", "F"};
+    static constexpr const char *names[] = {"UNK", "A", "B", "C", "D", "E", "F"};
     return unsigned(s) < sizeof names / sizeof *names ? names[unsigned(s)] : "--";
 }
 const char *cpStateDescription(CpState s) {

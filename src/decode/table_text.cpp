@@ -631,27 +631,21 @@ void TableText::info(const Settings &s, const ResultSet *shown, const ResultSet 
             cp.add("CP waiting for signal");
             return;
         }
-        if (!shown->cpValid) {
-            cp.add("CP state unknown");
-            return;
-        }
+        // A complete string longer than InfoWidth is discarded by Writer. Keep the
+        // essential live measurements short; power estimates belong in the detail view.
+        const char *state = protocols::cpStateName(protocols::CpState(shown->cpState));
+        cp.add("%s ", state);
         if (shown->cpHasPwm && shown->cpFrequencyMilliHz >= 800000 && shown->cpFrequencyMilliHz <= 1200000) {
-            if (shown->cpDutyPermille >= 30 && shown->cpDutyPermille <= 70) {
-                cp.add("CP %u.%u%% HLC (digital)", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
-            } else if (shown->cpCurrentMilliAmps) {
+            cp.add("PWM %u.%u%% ", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
+            if (shown->cpDutyPermille >= 30 && shown->cpDutyPermille <= 70) cp.add("HLC (digital)");
+            else if (shown->cpCurrentMilliAmps) {
                 const uint32_t current = shown->cpCurrentMilliAmps;
-                // IEC 61851 PWM advertises a current limit per phase. Show nominal power estimates
-                // for both common AC configurations; the CP wire cannot identify the phase count.
-                const uint32_t onePhaseDeciKw = (current * 230u + 50000u) / 100000u;
-                const uint32_t threePhaseDeciKw = (current * 690u + 50000u) / 100000u;
-                cp.add("CP %u.%u%% %lu.%luA max ~%lu.%lu/%lu.%lu kW (1p/3p)",
-                       shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u,
-                       static_cast<unsigned long>(current / 1000u), static_cast<unsigned long>((current % 1000u) / 100u),
-                       static_cast<unsigned long>(onePhaseDeciKw / 10u), static_cast<unsigned long>(onePhaseDeciKw % 10u),
-                       static_cast<unsigned long>(threePhaseDeciKw / 10u), static_cast<unsigned long>(threePhaseDeciKw % 10u));
-            } else cp.add("CP %u.%u%% current out of range", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
-        } else if (shown->cpHasPwm) cp.add("CP PWM %u.%u%% (frequency invalid)", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
-        else cp.add("CP no PWM; current not advertised");
+                cp.add("%lu.%luA max/ph", static_cast<unsigned long>(current / 1000u),
+                       static_cast<unsigned long>((current % 1000u) / 100u));
+            } else cp.add("limit invalid");
+        } else if (shown->cpHasPwm) {
+            cp.add("PWM %u.%u%% frequency?", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
+        } else cp.add("PWM --  limit -- (no PWM)");
         return;
     }
     // Words in their place in the line, each a priority: Must (the state, EXPORT, cov and every quality

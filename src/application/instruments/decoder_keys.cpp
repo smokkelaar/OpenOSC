@@ -25,26 +25,14 @@ void cpVoltageText(int32_t mv, char *out, size_t capacity) {
     std::snprintf(out, capacity, "%c%lu.%luV", mv < 0 ? '-' : '+', static_cast<unsigned long>(tenths / 10u),
                   static_cast<unsigned long>(tenths % 10u));
 }
-uint32_t cpCurrentFromDuty(uint16_t duty) {
-    if (duty >= 80 && duty < 100) return 6000;
-    if (duty >= 100 && duty <= 850) return uint32_t(duty) * 60u;
-    if (duty > 850 && duty <= 960) return uint32_t(duty - 640u) * 250u;
-    if (duty > 960 && duty <= 970) return 80000;
-    return 0;
-}
 void cpHistoryRow(const decoding::CpHistoryEntry &entry, char *out, size_t capacity) {
-    char time[24], voltage[16];
+    char time[24], positive[16], negative[16];
     cpTimeText(entry.timestampUs, time, sizeof time);
-    cpVoltageText(entry.positiveMv, voltage, sizeof voltage);
-    const char *state = decoding::protocols::cpStateName(entry.state);
-    if (!entry.hasPwm) std::snprintf(out, capacity, "%s  %s  %s  DC", time, state, voltage);
-    else if (const uint32_t current = cpCurrentFromDuty(entry.dutyPermille))
-        std::snprintf(out, capacity, "%s  %s  %s  %u.%u%%  %lu.%luA", time, state, voltage,
-                      entry.dutyPermille / 10u, entry.dutyPermille % 10u,
-                      static_cast<unsigned long>(current / 1000u),
-                      static_cast<unsigned long>((current % 1000u) / 100u));
-    else std::snprintf(out, capacity, "%s  %s  %s  PWM %u.%u%%", time, state, voltage,
-                       entry.dutyPermille / 10u, entry.dutyPermille % 10u);
+    cpVoltageText(entry.positiveMv, positive, sizeof positive);
+    cpVoltageText(entry.negativeMv, negative, sizeof negative);
+    // History records voltage evidence; live PWM/current stay in the title above it.
+    std::snprintf(out, capacity, "%s %s %s/%s", time,
+                  decoding::protocols::cpStateName(entry.state), positive, negative);
 }
 void cpHistoryDetail(const decoding::CpHistoryEntry &entry, char (*out)[decoding::TableText::Capacity]) {
     for (unsigned i = 0; i < 5; ++i) out[i][0] = 0;
@@ -58,7 +46,13 @@ void cpHistoryDetail(const decoding::CpHistoryEntry &entry, char (*out)[decoding
     std::snprintf(out[1], decoding::TableText::Capacity, "Time: %s (since scope start)", time);
     std::snprintf(out[2], decoding::TableText::Capacity, "CP voltage levels: %s / %s", positive, negative);
     if (!entry.hasPwm) {
-        std::snprintf(out[3], decoding::TableText::Capacity, "CP is DC: no PWM current limit is advertised");
+        std::snprintf(out[3], decoding::TableText::Capacity, "PWM --; no current limit measured");
+        return;
+    }
+    if (entry.frequencyMilliHz < 800000 || entry.frequencyMilliHz > 1200000) {
+        std::snprintf(out[3], decoding::TableText::Capacity, "PWM %u.%u%%; frequency %luHz invalid",
+                      entry.dutyPermille / 10u, entry.dutyPermille % 10u,
+                      static_cast<unsigned long>(entry.frequencyMilliHz / 1000u));
         return;
     }
     if (entry.dutyPermille >= 30 && entry.dutyPermille <= 70) {
@@ -66,7 +60,7 @@ void cpHistoryDetail(const decoding::CpHistoryEntry &entry, char (*out)[decoding
                       entry.dutyPermille / 10u, entry.dutyPermille % 10u);
         return;
     }
-    const uint32_t current = cpCurrentFromDuty(entry.dutyPermille);
+    const uint32_t current = decoding::protocols::cpCurrentLimit(entry.dutyPermille, entry.frequencyMilliHz);
     if (!current) {
         std::snprintf(out[3], decoding::TableText::Capacity, "PWM ~1kHz, %u.%u%%; current range invalid",
                       entry.dutyPermille / 10u, entry.dutyPermille % 10u);
@@ -74,7 +68,7 @@ void cpHistoryDetail(const decoding::CpHistoryEntry &entry, char (*out)[decoding
     }
     const uint32_t onePhaseDeciKw = (current * 230u + 50000u) / 100000u;
     const uint32_t threePhaseDeciKw = (current * 690u + 50000u) / 100000u;
-    std::snprintf(out[3], decoding::TableText::Capacity, "PWM ~1kHz %u.%u%%; max %lu.%luA per phase",
+    std::snprintf(out[3], decoding::TableText::Capacity, "PWM %u.%u%%; max %lu.%luA/phase",
                   entry.dutyPermille / 10u, entry.dutyPermille % 10u,
                   static_cast<unsigned long>(current / 1000u), static_cast<unsigned long>((current % 1000u) / 100u));
     std::snprintf(out[4], decoding::TableText::Capacity, "Est. ~%lu.%lukW 1ph / %lu.%lukW 3ph at 230V",
@@ -352,6 +346,7 @@ void ApplicationController::showDecoder(uint32_t now) {
                 sample.positiveMv = int16_t(std::clamp<int32_t>(latest->cpTopMv, int32_t(-32768), int32_t(32767)));
                 sample.negativeMv = int16_t(std::clamp<int32_t>(latest->cpBottomMv, int32_t(-32768), int32_t(32767)));
                 sample.dutyPermille = latest->cpDutyPermille;
+                sample.frequencyMilliHz = latest->cpFrequencyMilliHz;
                 sample.hasPwm = latest->cpHasPwm;
                 sample.state = latest->cpValid ? decoding::protocols::CpState(latest->cpState) : decoding::protocols::CpState::Unknown;
                 cpHistory_.observe(sample); // Two adjacent captures must agree before it is logged.
@@ -382,10 +377,14 @@ void ApplicationController::showDecoder(uint32_t now) {
     counters.skipped = decoder_.skipped();
     counters.exporting = decoder_.results().held(); // The decoder waits for an export (EXPORT).
     decoding::TableText::Line info;
-    decoding::TableText::info(decoder_.settings(), shown, decoder_.decoding(), counters, info);
+    // The CP history is independent of the currently drawn trace. Use the latest
+    // published record for live readings, even while browsing an older history row.
+    const auto *infoResult = controlPilot ? results.published() : shown;
+    if (controlPilot && infoResult && infoResult->settingsHash() != settings.hash()) infoResult = nullptr;
+    decoding::TableText::info(decoder_.settings(), infoResult, decoder_.decoding(), counters, info);
     if (controlPilot) {
-        const uint8_t state = shown && shown->status == decoding::DecodeStatus::Done && shown->cpValid
-            ? shown->cpState : 0xFF;
+        const uint8_t state = infoResult && infoResult->status == decoding::DecodeStatus::Done && infoResult->cpValid
+            ? infoResult->cpState : 0xFF;
         const bool changed = !cpDisplayInfoReady_ || state != cpDisplayState_;
         if (changed || uint32_t(now - cpDisplayAt_) >= 500) {
             std::snprintf(cpDisplayInfo_, sizeof cpDisplayInfo_, "%s", info);
@@ -394,11 +393,6 @@ void ApplicationController::showDecoder(uint32_t now) {
             cpDisplayInfoReady_ = true;
         }
         std::snprintf(info, sizeof info, "%s", cpDisplayInfo_);
-        if (decoderDetail_ && cpHistory_.size()) {
-            const auto &entry = cpHistory_.at(decoderRow_);
-            std::snprintf(info, sizeof info, "State %s: %s", decoding::protocols::cpStateName(entry.state),
-                          decoding::protocols::cpStateShortDescription(entry.state));
-        }
     } else {
         cpDisplayInfoReady_ = false;
     }

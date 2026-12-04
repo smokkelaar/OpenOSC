@@ -1,0 +1,38 @@
+CP display correction - 2026-12-04
+
+Live view
+- The title shows state, PWM duty and advertised current limit per phase.
+  Example: C PWM 16.0% 9.6A max/ph.
+- The old combined current/power title exceeded the text writer's width,
+  so the whole line was silently discarded. Essential fields now fit.
+- Live values use the newest decoded capture even while browsing history.
+- An unknown voltage state (UNK) no longer hides PWM measurements.
+- History rows show timestamp, state and both CP voltage levels.
+  MENU opens the selected transition's details and nominal power estimates.
+  Those details are a snapshot at the transition, not the current reading.
+
+Decoding
+- Voltage sampling now varies its position inside each 32-point block.
+  A fixed stride could lock to the PWM period and miss a voltage plateau.
+- Voltage classification windows have not been widened to force state C.
+  The existing midpoint windows use nominal A/B/C/D levels of 12/9/6/3 V
+  with about 1.5 V either side. A-D also require a plausible DC or negative
+  PWM level. Unknown readings remain unknown; inspect the high/low levels.
+- Current conversion is shared by the decoder and history details; both
+  reject an invalid measured frequency. HLC does not imply a numeric limit.
+- The CP signal advertises a current limit, not actual charging current.
+  Power is an estimate assuming 230 V per phase, shown for 1 and 3 phases.
+
+Validation
+- Seven native C++/Unity tests cover state windows, PWM timing, history,
+  text width and visible current, HLC, unknown states, current boundaries,
+  and synthetic PWM at all 32 trigger phases of a 32 kSa/s capture.
+- The display test fails against the old table_text.cpp (empty title)
+  and passes with the corrected formatter.
+- ZT703S PlatformIO firmware build checked separately.
+- No live charger capture was available to establish the exact cause of
+  the reported State C question mark. The sampling bug is reproducible;
+  unknown states are not silently converted to C.
+
+Current/duty reference:
+https://download.beckhoff.com/download/Document/io/ethercat-terminals/el6761_en.pdf
