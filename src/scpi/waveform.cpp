@@ -1,4 +1,5 @@
 #include "openosc/scpi/engine.hpp"
+#include "openosc/scpi/capture_info.hpp"
 #include "openosc/data/decimal.hpp"
 #include "openosc/acquisition/readouts.hpp"
 #include "openosc/acquisition/record_depths.hpp"
@@ -409,6 +410,16 @@ bool Engine::waveformCommand(const Command &c) {
         }
         measureOwner = this; measuring_ = true; pin(m); deadline_ = measureUntil = now_ + MeasureMs;
         stepMeasure();
+    } else if (match("WAVeform:CAPture")) {
+        if (!c.query) { error(-109); return true; }
+        const auto *f = frame();
+        if (!f) waitFrame("CAP");
+        else {
+            waitingWaveform_ = false;
+            char text[160];
+            if (!CaptureInfo::format(f->metadata(), text, sizeof text)) error(-230, true);
+            else reply("%s", text);
+        }
     } else if (match("WAVeform:SEQuence") || match("WAVeform:TIMing")) {
         const auto *f = frame();
         if (!c.query) error(-109); else if (!f) waitFrame(match("WAVeform:TIMing") ? "TIM" : "SEQ");

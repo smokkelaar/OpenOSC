@@ -54,7 +54,7 @@ bool Engine::systemCommand(const Command &c) {
         const auto instrument = backend_.instrumentFeatures();
         const auto &b = instrument.board;
         reply("MODEL=%s,FW=%s,CHAN=2,REC=%lu,GEN=%s,DMM=%u,INTL=%s,PAR=1,UPL=1,INST=1,"
-              "DATA=WAVE;ENV;VIEW;MEAS;SPEC;BODE;DEC;CONT;MENU;LOOKS;BODECTL,CAL=ZERO;GAIN%s",
+              "DATA=WAVE;ENV;VIEW;MEAS;SPEC;BODE;DEC;CONT;MENU;LOOKS;BODECTL;CAPTURE,CAL=ZERO;GAIN%s",
               instrument.model, backend_.version(), static_cast<unsigned long>(scope::RecordDepth::Maximum),
               b.generator == board::GeneratorDriver::Dac ? "DAC" : "SERIAL",
               b.dmmCounts == board::DmmCounts::Counts25000 ? 25000U : 66000U,

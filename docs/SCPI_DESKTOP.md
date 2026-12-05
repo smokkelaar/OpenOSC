@@ -119,6 +119,21 @@ calibration. `*OPC?` waits for zero and interleave calibration. When gain calibr
 
 ## Waveform transfer
 
+The PLC capture test build advertises `CAPTURE` in the `DATA` list of `SYST:CAP?`.
+It adds the read-only `WAV:CAP?` (`WAVeform:CAPture?`) query. The comma-separated
+reply is `1,sequence,timestampUs,samples,fsNumerator,fsDenominator,triggered,forced,triggerIndex,timingVerified`.
+The leading `1` is the schema version. The three flags are `0` or `1`; the rate
+in samples/second is `fsNumerator / fsDenominator`. `timestampUs` is the full
+64-bit scope uptime at the start of the record, not a calendar timestamp.
+`triggerIndex` is meaningful as a detected trigger only when `triggered` is `1`.
+
+Read `WAV:CAP?` immediately after `WAV:FRAM?` or `WAV:DATA?`, before `SING`,
+`RUN`, or `WAV:SNAP`. It describes that same leased capture, rather than the
+current acquisition settings. A query with no record waits for a record using
+the existing waveform timeout; timeout returns `NAN` with error `-230`.
+This command does not arm, stop, force, or reconfigure acquisition. Decoder
+generation remains available separately with `WAV:KEY?`.
+
 | Command | Result |
 | --- | --- |
 | `WAV:FRAM?` | Fetch the enabled, calibrated channels from one acquisition. Uses the session's `WAV:STAR`, `WAV:STOP`, `WAV:POIN` and `WAV:POIN:MODE` settings. |
