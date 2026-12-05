@@ -304,7 +304,7 @@ void protocolLine(const ResultSet &set, unsigned index, const Settings &s, unsig
                           set.cpDutyPermille % 10u, static_cast<unsigned long>(set.cpCurrentMilliAmps));
                 else w.add("CP CH%u duty %u.%u%% invalid range", set.channel + 1u, set.cpDutyPermille / 10u, set.cpDutyPermille % 10u);
             }
-            else if (set.cpHasPwm) w.add("CP CH%u PWM present; capture too short for frequency", set.channel + 1u);
+            else if (set.cpHasPwm) w.add("PWM --; need 2 clean cycles, >=32pts/cyc");
             else w.add("CP CH%u  DC level; no PWM detected", set.channel + 1u);
         }
         return;
@@ -644,7 +644,7 @@ void TableText::info(const Settings &s, const ResultSet *shown, const ResultSet 
                        static_cast<unsigned long>((current % 1000u) / 100u));
             } else cp.add("limit invalid");
         } else if (shown->cpHasPwm) {
-            cp.add("PWM %u.%u%% frequency?", shown->cpDutyPermille / 10u, shown->cpDutyPermille % 10u);
+            cp.add("PWM -- faster/longer trace");
         } else cp.add("PWM --  limit -- (no PWM)");
         return;
     }

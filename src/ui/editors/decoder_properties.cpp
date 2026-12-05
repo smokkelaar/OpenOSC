@@ -15,6 +15,19 @@ using decoding::TableText;
 namespace {
 using R = DecoderProperties::Row;
 constexpr int Coarse = 1000; // coarseStep() of the rows whose Up/Down step through a series, not by a number.
+// Put EV CP first among the enabled protocols without changing saved/SCPI IDs.
+constexpr Protocol ProtocolChoices[] = {
+    Protocol::Off, Protocol::ControlPilot, Protocol::Uart, Protocol::I2c,
+    Protocol::Spi, Protocol::Lin, Protocol::Can, Protocol::Rs232, Protocol::Rs485,
+    Protocol::Dmx512, Protocol::OneWire, Protocol::Modbus, Protocol::Ws2812,
+    Protocol::Ir, Protocol::Mdio
+};
+static_assert(std::size(ProtocolChoices) == unsigned(Protocol::Count));
+unsigned protocolChoice(Protocol protocol) {
+    for (unsigned i = 0; i < std::size(ProtocolChoices); ++i)
+        if (ProtocolChoices[i] == protocol) return i;
+    return 0;
+}
 constexpr uint32_t UartRates[] = {300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400, 57600, 76800, 100000, 115200,
                                   128000, 153600, 230400, 250000, 256000, 460800, 500000, 576000, 921600, 1000000, 1500000,
                                   2000000, 2500000, 3000000, 4000000, 5000000, 10000000, 20000000};
@@ -259,7 +272,7 @@ unsigned DecoderProperties::options(unsigned i) const {
 unsigned DecoderProperties::option(unsigned i) const {
     const auto &s = settings_;
     switch (row(i)) {
-    case R::Protocol: return s.enabled ? unsigned(s.protocol) : 0;
+    case R::Protocol: return s.enabled ? protocolChoice(s.protocol) : 0;
     case R::View: return unsigned(s.view);
     case R::Update: return unsigned(s.update);
     case R::Line: return s.channel;
@@ -291,7 +304,7 @@ void DecoderProperties::optionName(unsigned i, unsigned index, char *output, siz
     const auto text = [&](T id) { i18n::copy(output, capacity, id); };
     const i18n::Integer first{long(index + 1)}, second{long((index ^ 1) + 1)};
     switch (row(i)) {
-    case R::Protocol: utf8::copy(output, capacity, protocolName(Protocol(index))); break;
+    case R::Protocol: utf8::copy(output, capacity, index < std::size(ProtocolChoices) ? protocolName(ProtocolChoices[index]) : ""); break;
     case R::View: utf8::copy(output, capacity, viewName(decoding::View(index))); break;
     case R::Update: text(index ? (Protocols::liveAvailable() ? T::DecoderLive : T::DecoderLiveUnavailable) : T::DecoderComplete); break;
     case R::Line: std::snprintf(output, capacity, "CH%u", index + 1); break;
@@ -334,7 +347,7 @@ bool DecoderProperties::choose(unsigned i, unsigned index) {
     switch (row(i)) {
     case R::Protocol:
         if (index == 0) s.enabled = 0;
-        else { s.protocol = Protocol(index); s.enabled = 1; }
+        else { s.protocol = ProtocolChoices[index]; s.enabled = 1; }
         break;
     case R::View: s.view = decoding::View(index); break;
     case R::Update:

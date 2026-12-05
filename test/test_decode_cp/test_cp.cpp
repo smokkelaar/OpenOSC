@@ -3,6 +3,8 @@
 #include "openosc/decode/table_text.hpp"
 #include <cstring>
 #include <initializer_list>
+#include <cmath>
+#include <vector>
 #include <unity.h>
 
 using namespace openosc::decoding;
@@ -10,6 +12,157 @@ using namespace openosc::decoding::protocols;
 
 void setUp() {}
 void tearDown() {}
+
+namespace {
+ResultSet decodeEdges(const std::vector<Transition> &edges, unsigned rate = 1000000, unsigned chunk = 3) {
+    CpDecoder decoder;
+    decoder.configure(openosc::Rational{rate, 1});
+    ResultSet result;
+    result.reset(RecordKey{}, 0, Protocol::ControlPilot);
+    decoder.start(result, 0);
+    for (unsigned i = 0; i < edges.size(); i += chunk)
+        decoder.feed(edges.data() + i, unsigned(edges.size() - i) < chunk ? unsigned(edges.size() - i) : chunk, result);
+    decoder.finish(edges.empty() ? 0 : edges.back().index + 1, result);
+    return result;
+}
+std::vector<Transition> cycles(std::initializer_list<unsigned> highTimes, unsigned period = 1000) {
+    std::vector<Transition> edges{{0, 1, 0}};
+    unsigned at = 0;
+    for (auto high : highTimes) {
+        edges.push_back({at + high, 0, 0});
+        at += period;
+        edges.push_back({at, 1, 0});
+    }
+    return edges;
+}
+ResultSet decodeSamples(const std::vector<uint16_t> &words, unsigned rate, unsigned chunk, unsigned *glitches = nullptr) {
+    using namespace openosc::scope;
+    FrameMetadata metadata;
+    metadata.layout = Layout::Linear;
+    metadata.samples = metadata.ring = uint32_t(words.size());
+    metadata.samplesPerSecond = {rate, 1};
+    metadata.channels[0].enabled = true;
+    const uint16_t *banks[] = {words.data(), nullptr, nullptr, nullptr};
+    FrameView frame(metadata, banks, words.size());
+    TEST_ASSERT_TRUE(frame.valid());
+    ThresholdCodes codes;
+    codes.high = 1; codes.low = -1; codes.status = ThresholdCodes::Status::Ok;
+    ThresholdStream stream;
+    stream.begin(codes, uint32_t(std::ceil(double(CpMinimumPulseNs) * rate / 1e9)), Channel(0));
+    CpDecoder decoder;
+    decoder.configure({rate, 1});
+    ResultSet result;
+    result.reset(RecordKey{}, 0, Protocol::ControlPilot);
+    decoder.start(result, 0); // Partial first high/low levels must not become a whole cycle.
+    Transition edges[ThresholdStream::Block + 1];
+    for (unsigned i = 0; i < words.size(); i += chunk) {
+        const unsigned n = unsigned(words.size() - i) < chunk ? unsigned(words.size() - i) : chunk;
+        const unsigned found = stream.scan(frame, i, n, edges);
+        decoder.feed(edges, found, result);
+    }
+    decoder.finish(unsigned(words.size()), result);
+    if (glitches) *glitches = stream.glitches();
+    return result;
+}
+std::vector<uint16_t> pwm(unsigned rate, unsigned count, unsigned phase = 0, unsigned duty = 266) {
+    std::vector<uint16_t> words(count);
+    // Exactly 1 kHz, integer phase in thousandths of a cycle; use non-suspect ADC codes.
+    for (unsigned i = 0; i < count; ++i)
+        words[i] = uint8_t(((uint64_t(i) * 1000000 / rate + phase) % 1000) < duty ? 60 : -60);
+    return words;
+}
+} // namespace
+
+void test_partial_record_and_chunk_boundaries_do_not_bias_266_percent() {
+    for (unsigned phase : {0u, 70u, 265u, 266u, 700u, 999u}) {
+        for (unsigned chunk : {1u, 31u, 128u}) {
+            const auto result = decodeSamples(pwm(1000000, 5751, phase), 1000000, chunk);
+            TEST_ASSERT_EQUAL_UINT16(266, result.cpDutyPermille);
+            TEST_ASSERT_EQUAL_UINT32(1000000, result.cpFrequencyMilliHz);
+        }
+    }
+}
+
+void test_undersampling_cannot_publish_40_percent_for_266_percent_pwm() {
+    // The old decoder sees two high samples per five and reports 40% at 1 kHz.
+    const auto result = decodeSamples(pwm(5000, 1000), 5000, 128);
+    TEST_ASSERT_EQUAL_UINT16(0, result.cpDutyPermille);
+    TEST_ASSERT_EQUAL_UINT32(0, result.cpFrequencyMilliHz);
+    TEST_ASSERT_EQUAL_UINT32(0, cpCurrentLimit(result.cpDutyPermille, result.cpFrequencyMilliHz));
+}
+
+void test_32k_sampling_still_measures_pwm_with_its_sample_quantization() {
+    for (unsigned phase = 0; phase < 1000; phase += 31) {
+        const auto result = decodeSamples(pwm(32000, 640, phase), 32000, 31);
+        TEST_ASSERT_UINT16_WITHIN(32, 266, result.cpDutyPermille);
+        TEST_ASSERT_EQUAL_UINT32(1000000, result.cpFrequencyMilliHz);
+    }
+}
+
+void test_glitches_do_not_move_real_edges_or_hlc_duty() {
+    for (unsigned duty : {50u, 266u, 970u}) {
+        auto words = pwm(10000000, 50000, 17, duty);
+        // 0.8 us positive/negative excursions far from actual edges, including
+        // one crossing a 128-point processing boundary. Both are shorter than 2 us.
+        for (unsigned i = 124; i < 132; ++i) words[i] = uint8_t(-60);
+        for (unsigned i = 9600; i < 9608; ++i) words[i] = uint8_t(60);
+        unsigned glitches = 0;
+        const auto result = decodeSamples(words, 10000000, 128, &glitches);
+        TEST_ASSERT_EQUAL_UINT16(duty, result.cpDutyPermille);
+        TEST_ASSERT_EQUAL_UINT32(1000000, result.cpFrequencyMilliHz);
+        TEST_ASSERT_GREATER_THAN(0, glitches);
+    }
+}
+
+void test_bad_period_cannot_hide_inside_a_valid_average_frequency() {
+    // Three 1 ms periods plus a 2 ms malformed interval: the old average was
+    // 800 Hz and 41.2%, falsely passing the current-limit frequency check.
+    auto edges = cycles({266, 266, 266});
+    edges.push_back({4266, 0, 0}); edges.push_back({5000, 1, 0});
+    const auto bad = decodeEdges(edges);
+    TEST_ASSERT_EQUAL_UINT32(0, bad.cpFrequencyMilliHz);
+    // Two newly clean cycles are enough to recover, without carrying the bad span.
+    edges.push_back({5266, 0, 0}); edges.push_back({6000, 1, 0});
+    edges.push_back({6266, 0, 0}); edges.push_back({7000, 1, 0});
+    const auto recovered = decodeEdges(edges);
+    TEST_ASSERT_EQUAL_UINT16(266, recovered.cpDutyPermille);
+    TEST_ASSERT_EQUAL_UINT32(1000000, recovered.cpFrequencyMilliHz);
+}
+
+void test_actual_cp_falling_edge_ringing_does_not_double_frequency() {
+    // CH2 seq57650 at 100 MS/s, 2026-12-05: this measured falling-edge
+    // snippet contains a 30 ns excursion back above zero after the first fall.
+    // Repeat its measured 100020-point period to provide enough complete cycles.
+    const int8_t ringing[] = {2, 2, 2, 1, 2, 1, 1, 2, 2, 0, -1, 2, 1, 1, -1, 0, 0, -2, -2, 0, 0, -1, -1, -1, -2};
+    std::vector<uint16_t> words(4 * 100020);
+    for (unsigned i = 0; i < words.size(); ++i) {
+        const unsigned phase = i % 100020;
+        words[i] = uint8_t(phase < 26605 ? 15 : -33);
+        if (phase >= 26591 && phase < 26591 + sizeof ringing)
+            words[i] = uint8_t(ringing[phase - 26591]);
+    }
+    unsigned glitches = 0;
+    const auto result = decodeSamples(words, 100000000, 128, &glitches);
+    TEST_ASSERT_EQUAL_UINT16(266, result.cpDutyPermille); // 26.5997% rounds to 26.6%, not down to 26.5%.
+    TEST_ASSERT_EQUAL_UINT32(999800, result.cpFrequencyMilliHz);
+    TEST_ASSERT_EQUAL_UINT32(4, glitches);
+}
+
+void test_real_duty_changes_are_not_averaged_or_pinned_to_266_percent() {
+    const auto transient = decodeEdges(cycles({266, 266, 420}));
+    TEST_ASSERT_EQUAL_UINT32(0, transient.cpFrequencyMilliHz); // One changed pulse is not yet a stable limit.
+    const auto changed = decodeEdges(cycles({266, 266, 420, 420}));
+    TEST_ASSERT_EQUAL_UINT16(420, changed.cpDutyPermille);
+    TEST_ASSERT_EQUAL_UINT32(1000000, changed.cpFrequencyMilliHz);
+    const auto back = decodeEdges(cycles({420, 420, 266, 266}));
+    TEST_ASSERT_EQUAL_UINT16(266, back.cpDutyPermille);
+}
+
+void test_one_complete_cycle_or_rf_edges_are_not_a_cp_current_limit() {
+    TEST_ASSERT_EQUAL_UINT32(0, decodeEdges(cycles({266})).cpFrequencyMilliHz);
+    TEST_ASSERT_EQUAL_UINT32(0, decodeEdges(cycles({3, 3, 3}, 10)).cpFrequencyMilliHz);
+    TEST_ASSERT_EQUAL_UINT32(0, decodeEdges(cycles({266, 266}, 2000)).cpFrequencyMilliHz);
+}
 
 void test_voltage_levels_map_to_the_six_iec_states_only() {
     TEST_ASSERT_EQUAL(uint8_t(CpState::A), uint8_t(cpStateFromLevels(12000, 12000)));
@@ -122,6 +275,12 @@ void test_live_pwm_and_current_fit_the_screen_even_for_unknown_state() {
     result.cpHasPwm = false;
     TableText::info(settings, &result, nullptr, {}, text);
     TEST_ASSERT_NOT_NULL(std::strstr(text, "no PWM"));
+    result.cpHasPwm = true;
+    result.cpFrequencyMilliHz = 0;
+    TableText::info(settings, &result, nullptr, {}, text);
+    TEST_ASSERT_NOT_NULL(std::strstr(text, "PWM --"));
+    TEST_ASSERT_NOT_NULL(std::strstr(text, "faster/longer"));
+    TEST_ASSERT_NULL(std::strstr(text, "%"));
 }
 
 void test_voltage_sampling_does_not_lock_to_pwm_phase() {
@@ -157,6 +316,14 @@ int main(int, char **) {
     RUN_TEST(test_voltage_levels_map_to_the_six_iec_states_only);
     RUN_TEST(test_state_windows_and_invalid_levels);
     RUN_TEST(test_pwm_duty_is_kept_separate_from_the_iec_state);
+    RUN_TEST(test_partial_record_and_chunk_boundaries_do_not_bias_266_percent);
+    RUN_TEST(test_undersampling_cannot_publish_40_percent_for_266_percent_pwm);
+    RUN_TEST(test_32k_sampling_still_measures_pwm_with_its_sample_quantization);
+    RUN_TEST(test_glitches_do_not_move_real_edges_or_hlc_duty);
+    RUN_TEST(test_bad_period_cannot_hide_inside_a_valid_average_frequency);
+    RUN_TEST(test_actual_cp_falling_edge_ringing_does_not_double_frequency);
+    RUN_TEST(test_real_duty_changes_are_not_averaged_or_pinned_to_266_percent);
+    RUN_TEST(test_one_complete_cycle_or_rf_edges_are_not_a_cp_current_limit);
     RUN_TEST(test_history_debounces_and_keeps_only_ten_transitions);
     RUN_TEST(test_live_pwm_and_current_fit_the_screen_even_for_unknown_state);
     RUN_TEST(test_voltage_sampling_does_not_lock_to_pwm_phase);

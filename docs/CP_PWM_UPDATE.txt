@@ -1,0 +1,30 @@
+CP PWM AND MENU UPDATE - 5 december 2026
+
+- EV CP / Control Pilot is now the first enabled protocol after Off.
+  Stored and SCPI protocol identifiers are unchanged.
+- Short pulses below 2 microseconds are qualified out for CP only.
+- Duty requires two agreeing complete periods in the latest capture, at
+  least 32 samples per period, and each period in the accepted CP frequency
+  range. Invalid intervals reset the evidence; no cross-record averaging.
+- Real duty changes, including 26.6% to 42%, remain supported after two new
+  agreeing cycles. Missing timing shows PWM -- with a faster/longer capture
+  hint; voltage-based state B2/C2 etc. remains separate from timing quality.
+- Duty is rounded to the nearest 0.1% for display.
+- The full recording is decoded. Use 1 ms/div for several complete periods;
+  the 100 us/div setting can leave fewer than two complete periods.
+- PLC burst capture support and previous CP state/history features remain.
+
+Validation
+- 15 native C++ regressions pass; the identical fixtures expose five
+  failures when linked with the old decoder (including display rounding).
+- Actual scope recording at 100 MS/s contained a 30 ns spurious pulse at
+  the falling edge. Old detection split the 1 ms cycle and measured ~2 kHz;
+  the new filter removes this false edge. That short recording only has one
+  complete cycle, so timing is correctly unavailable after the new checks.
+- Actual 25 MS/s, 10.49 ms recording has nine complete clean cycles and
+  decodes to 26.6%, 999.813 Hz. Live display screenshots confirm this duty
+  and the offered current limit.
+- The precise user-observed 42% trace was not captured; the fixes address
+  demonstrated edge and period-validation defects without clamping to 26.6%.
+
+Artifact: OpenOSC-Firmware-ZT703S-CP-PWM2.OSC

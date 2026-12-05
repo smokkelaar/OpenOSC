@@ -60,23 +60,47 @@ const char *cpStateShortDescription(CpState s) {
     default: return "Outside state ranges";
     }
 }
-void CpDecoder::start(ResultSet &, int initialLevel) {
+void CpDecoder::clearPeriods() {
     periodPoints_ = highPoints_ = 0; cycles_ = 0;
+    lastPeriod_ = lastHigh_ = 0;
+}
+void CpDecoder::start(ResultSet &set, int initialLevel) {
+    clearPeriods();
+    set.cpDutyPermille = 0; set.cpFrequencyMilliHz = 0;
     haveRise_ = haveFall_ = false;
     previousRise_ = previousFall_ = 0;
     (void)initialLevel;
+}
+void CpDecoder::period(uint32_t points, uint32_t high) {
+    // Validate each whole period, not only the average frequency. A missed cycle
+    // or a ringing edge must not become an inflated current limit. At <32 points
+    // per period, an aliased 26.6% waveform can appear as 40% even at the right Hz.
+    if (points < 32 || !high || high >= points ||
+        double(points) * 1200 < fs_ || double(points) * 800 > fs_) {
+        clearPeriods();
+        return;
+    }
+    if (lastPeriod_) {
+        const uint64_t a = uint64_t(high) * lastPeriod_, b = uint64_t(lastHigh_) * points;
+        const uint32_t shorter = points < lastPeriod_ ? points : lastPeriod_;
+        const uint32_t quantization = (2000u + shorter - 1) / shorter;
+        const uint32_t tolerance = quantization > 10 ? quantization : 10; // Two samples or 1 percentage point.
+        if ((a > b ? a - b : b - a) * 1000 > uint64_t(tolerance) * points * lastPeriod_)
+            clearPeriods();
+    }
+    // Only the latest agreeing run in this record. A real duty change is accepted
+    // after two new complete cycles; never average the old and new current limits.
+    lastPeriod_ = points; lastHigh_ = high;
+    periodPoints_ += points; highPoints_ += high; ++cycles_;
 }
 void CpDecoder::feed(const Transition *transitions, unsigned count, ResultSet &) {
     for (unsigned i = 0; i < count; ++i) {
         const auto &t = transitions[i];
         if (t.level) {
             if (haveRise_) {
-                const uint32_t period = t.index - previousRise_;
-                if (period && haveFall_ && previousFall_ >= previousRise_ && previousFall_ <= t.index) {
-                    periodPoints_ += period;
-                    highPoints_ += previousFall_ - previousRise_;
-                    ++cycles_;
-                }
+                if (t.index > previousRise_ && haveFall_ && previousFall_ > previousRise_ && previousFall_ < t.index)
+                    period(t.index - previousRise_, previousFall_ - previousRise_);
+                else clearPeriods();
             }
             previousRise_ = t.index;
             haveRise_ = true;
@@ -88,9 +112,9 @@ void CpDecoder::feed(const Transition *transitions, unsigned count, ResultSet &)
     }
 }
 void CpDecoder::finish(uint32_t, ResultSet &set) {
-    if (!periodPoints_ || !fs_ || !cycles_) return;
+    if (!periodPoints_ || !fs_ || cycles_ < 2) return;
     // Accumulated cycle count is represented by total periods; derive duty from their summed widths.
-    set.cpDutyPermille = uint16_t(highPoints_ * 1000 / periodPoints_);
+    set.cpDutyPermille = uint16_t((highPoints_ * 1000 + periodPoints_ / 2) / periodPoints_);
     const double frequency = fs_ * 1000.0 * cycles_ / double(periodPoints_);
     set.cpFrequencyMilliHz = frequency >= 4294967295.0 ? 0xFFFFFFFFu : uint32_t(frequency + 0.5);
 }

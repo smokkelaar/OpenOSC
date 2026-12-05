@@ -17,6 +17,7 @@ inline bool cpSamplePoint(uint32_t point) {
     return (point & 31u) == (((point >> 5) * 2654435761u) >> 27);
 }
 uint32_t cpCurrentLimit(uint16_t dutyPermille, uint32_t frequencyMilliHz);
+constexpr uint32_t CpMinimumPulseNs = 2000; // Ignore sub-2 us RF/ringing; even 3% CP lasts at least 25 us.
 
 // Measures the positive CP PWM from zero-crossing transitions. Voltage plateaus are sampled by
 // DecodeJob from the same raw record so the state is derived from both analog level and PWM.
@@ -27,10 +28,13 @@ public:
     void feed(const Transition *transitions, unsigned count, ResultSet &result) override;
     void finish(uint32_t samples, ResultSet &result) override;
 private:
+    void clearPeriods();
+    void period(uint32_t points, uint32_t high);
     double fs_ = 0;
     uint64_t periodPoints_ = 0, highPoints_ = 0;
     uint32_t cycles_ = 0;
     uint32_t previousRise_ = 0, previousFall_ = 0;
+    uint32_t lastPeriod_ = 0, lastHigh_ = 0;
     bool haveRise_ = false, haveFall_ = false;
 };
 } // namespace openosc::decoding::protocols

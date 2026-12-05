@@ -61,8 +61,11 @@ DecodeStatus DecodeJob::prepare(const scope::FrameMetadata &m, ResultSet &set) {
     const unsigned sources = settings_.sources();
     if (const auto status = sourceStatus(m); status != DecodeStatus::Decoding) return status;
     minPulse_ = 0; // The minimum pulse in points of this record (0: off), rounded up.
-    if (settings_.minPulseNs && m.samplesPerSecond.valid())
-        minPulse_ = uint32_t(std::ceil(double(settings_.minPulseNs) * m.samplesPerSecond.value() / 1e9));
+    uint32_t minPulseNs = settings_.minPulseNs;
+    if (settings_.protocol == Protocol::ControlPilot && minPulseNs < protocols::CpMinimumPulseNs)
+        minPulseNs = protocols::CpMinimumPulseNs;
+    if (minPulseNs && m.samplesPerSecond.valid())
+        minPulse_ = uint32_t(std::ceil(double(minPulseNs) * m.samplesPerSecond.value() / 1e9));
     const bool difference = settings_.difference();
     const bool automatic = settings_.hysteresis == Hysteresis::Auto && settings_.protocol != Protocol::ControlPilot;
     lines_ = difference ? 1 : uint8_t(sources == 3 ? 2 : 1);

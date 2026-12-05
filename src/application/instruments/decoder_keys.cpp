@@ -50,9 +50,8 @@ void cpHistoryDetail(const decoding::CpHistoryEntry &entry, char (*out)[decoding
         return;
     }
     if (entry.frequencyMilliHz < 800000 || entry.frequencyMilliHz > 1200000) {
-        std::snprintf(out[3], decoding::TableText::Capacity, "PWM %u.%u%%; frequency %luHz invalid",
-                      entry.dutyPermille / 10u, entry.dutyPermille % 10u,
-                      static_cast<unsigned long>(entry.frequencyMilliHz / 1000u));
+        std::snprintf(out[3], decoding::TableText::Capacity, "PWM --; need clean complete cycles");
+        std::snprintf(out[4], decoding::TableText::Capacity, "Use faster sampling / longer capture");
         return;
     }
     if (entry.dutyPermille >= 30 && entry.dutyPermille <= 70) {
