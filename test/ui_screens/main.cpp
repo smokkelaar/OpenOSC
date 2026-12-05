@@ -17,6 +17,8 @@
 #include "openosc/ui/editors/generator_editor.hpp"
 #include "openosc/ui/editors/meter_properties.hpp"
 #include "openosc/ui/editors/trigger_editor.hpp"
+#include "openosc/ui/editors/scope_actions.hpp"
+#include "openosc/acquisition/grid_tracking.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -27,6 +29,30 @@
 using namespace openosc;
 
 namespace {
+bool gridHistory(const void *, unsigned i, ui::GridHistoryPoint &out) {
+    if (i >= 180) return false;
+    out.elapsedSeconds = i * 20;
+    out.valid = !(i >= 90 && i < 96); // A visibly empty time interval, never filled with zero.
+    out.flags = out.valid ? scope::GridResult::TimingUnverified : scope::GridResult::InvalidInput;
+    if (i == 120) out.flags |= scope::GridTracking::Gap; // Valid window following an acquisition gap.
+    out.rmsVolts = 230; out.fundamentalHz = 50;
+    for (unsigned m = 0; m < 3; ++m) {
+        out.bandRms[m] = float(.01 + .2 * std::exp(-std::pow((double(i) - 125) / 30, 2)));
+        out.peakHz[m] = 3.5;
+    }
+    return true;
+}
+bool gridGeometry() {
+    char time[20]; ui::GridView::elapsed(86400, time, sizeof time);
+    return !std::strcmp(time, "24:00:00") &&
+        ui::GridView::spectrumX(0) == ui::GridView::Left &&
+        ui::GridView::spectrumX(10) == ui::GridView::Right &&
+        ui::GridView::plotY(.001, .002) > ui::GridView::Top + ui::GridView::PlotTop &&
+        ui::GridView::plotY(.001, .002) < ui::GridView::Top + ui::GridView::PlotBottom &&
+        !std::strcmp(ui::GridView::quality(scope::GridResult::Clipped | scope::GridResult::TimingUnverified, true), "CLIPPED") &&
+        !std::strcmp(ui::GridView::quality(scope::GridTracking::Gap | scope::GridResult::TimingUnverified, true), "PARTIAL / GAP") &&
+        !std::strcmp(ui::GridView::quality(scope::GridResult::InvalidInput, false), "INVALID INPUT");
+}
 uint16_t screens[2][320 * 240];
 const uint16_t *front = screens[0];
 void flush(lv_display_t *display, const lv_area_t *, uint8_t *data) {
@@ -184,6 +210,7 @@ bool trendOverloads() {
 } // namespace
 
 int main(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc < 2) return 2;
     directory = argv[1];
     screenshots = argc > 2 && !std::strcmp(argv[2], "--screenshots");
@@ -200,6 +227,8 @@ int main(int argc, char **argv) {
         std::puts("DMM trend overload and span changes FAILED");
         return 1;
     }
+    if (!gridGeometry()) { std::puts("NET plot units, clipping precedence or elapsed time FAILED"); return 1; }
+    std::printf("GridView object: %zu bytes; no signal/history arrays in UI\n", sizeof(ui::GridView));
     const auto theme = Theme::defaults();
     ApplicationView view;
 
@@ -498,6 +527,78 @@ int main(int argc, char **argv) {
         bode.results = false; bode.cursor.table = true; view.bodePlot(bode);
         shot(display);
         view.bode().hide();
+        // NET scanner: actual LVGL rendering of all metrics, an hour with gaps,
+        // history/log-full details and invalid residual-voltage measurements.
+        fresh(); view.measurement(state);
+        lv_mem_monitor_t gridBaseline{}; lv_mem_monitor(&gridBaseline);
+        std::printf("%s before NET session: free=%zu largest=%zu peak-used=%zu bytes\n",
+                    language.c_str(), gridBaseline.free_size, gridBaseline.free_biggest_size, gridBaseline.max_used);
+        void *gridHeapLimit = lv_malloc(gridBaseline.free_biggest_size - 512);
+        if (!gridHeapLimit || view.gridPlot(ui::GridViewData{}) || view.gridData()) {
+            std::puts("NET must reject insufficient root/style heap without retaining a view"); return 1;
+        }
+        lv_free(gridHeapLimit);
+        // The real controller allocates GridSession from this same 60 KiB LVGL
+        // heap (its static assertion caps it below 14 kB). Reserve that upper
+        // bound here while drawing, including transient label allocations.
+        void *gridSessionReserve = lv_malloc(14000);
+        if (!gridSessionReserve) { std::puts("NET session heap reservation failed"); return 1; }
+        scope::GridResult gridResult;
+        gridResult.valid = true; gridResult.rmsVolts = 230.12; gridResult.fundamentalHz = 49.998;
+        gridResult.durationSeconds = 20; gridResult.binHz = .05; gridResult.resolutionHz = .075;
+        gridResult.flags = scope::GridResult::TimingUnverified;
+        float gridSpectra[scope::GridResult::SpectrumBins * 3];
+        for (unsigned m = 0; m < 3; ++m) {
+            gridResult.bandRms[m] = .123f; gridResult.peakHz[m] = 3.5f;
+            for (unsigned b = 0; b < scope::GridResult::SpectrumBins; ++b) {
+                const double hz = b * 10.0 / (scope::GridResult::SpectrumBins - 1);
+                gridSpectra[m * scope::GridResult::SpectrumBins + b] = float(.00005 + .25 * std::exp(-std::pow((hz - 3.5) / .1, 2)));
+            }
+        }
+        ui::GridViewData grid;
+        grid.result = &gridResult; grid.spectra = gridSpectra; grid.running = grid.logging = true;
+        grid.elapsedSeconds = 3600; grid.remainingSeconds = 0; grid.coveragePercent = 91.2f;
+        grid.history = gridHistory; grid.historyCount = 180; grid.historyCursor = 125;
+        grid.logStatus = "NET0001.CSV";
+        ui::SoftKeys gridKeys;
+        gridKeys.keys[0] = {"Stop", "1h NET", true};
+        gridKeys.keys[1] = {"Metric", "AM / FM / V", true};
+        gridKeys.keys[2] = {"View", "FFT/1h/Log", true};
+        gridKeys.keys[3] = {"Exit", "Restore scope", true};
+        view.softKeys(&gridKeys);
+        for (unsigned m = 0; m < 3; ++m) {
+            grid.metric = scope::GridMetric(m);
+            begin(m == 0 ? "net-am" : m == 1 ? "net-fm" : "net-residual");
+            if (!view.gridPlot(grid)) { std::puts("NET view allocation failed"); return 1; }
+            shot(display);
+        }
+        begin("net-trend"); grid.page = ui::GridPage::Trend; view.gridPlot(grid); shot(display);
+        const uint16_t gridInk = uint16_t(((theme.channel2 >> 19) & 31) << 11 |
+            ((theme.channel2 >> 10) & 63) << 5 | ((theme.channel2 >> 3) & 31));
+        unsigned tracePixels = 0, gapPixels = 0;
+        for (int y = ui::GridView::Top + ui::GridView::PlotTop; y < ui::GridView::Top + ui::GridView::PlotBottom - 3; ++y)
+            for (int x = ui::GridView::Left + 1; x < ui::GridView::Right; ++x)
+                if (front[y * 320 + x] == gridInk) { ++tracePixels; if (x == 182) ++gapPixels; }
+        if (!tracePixels || gapPixels) { std::puts("NET hour trend must draw data and leave invalid intervals empty"); return 1; }
+        begin("net-history"); grid.page = ui::GridPage::History; grid.logFull = true; view.gridPlot(grid); shot(display);
+        begin("net-gap"); grid.historyCursor = 92; view.gridPlot(grid); shot(display);
+        begin("net-ac-invalid"); grid.page = ui::GridPage::Spectrum;
+        gridResult.flags |= scope::GridResult::AcCoupled;
+        for (unsigned b = 0; b < scope::GridResult::SpectrumBins; ++b) gridSpectra[2 * scope::GridResult::SpectrumBins + b] = NAN;
+        gridResult.bandRms[2] = NAN; view.gridPlot(grid); shot(display);
+        begin("net-stopped"); grid.running = false; grid.status = "Restoring original scope settings; retrying";
+        gridKeys.keys[0] = {"Start", "1h NET", false}; view.softKeys(&gridKeys);
+        view.gridPlot(grid); shot(display);
+        begin("net-waiting"); grid.result = nullptr; grid.spectra = nullptr;
+        grid.status = "F1 starts 1h; use an isolated, rated mains probe"; view.gridPlot(grid); shot(display);
+        lv_mem_monitor_t gridMemory{}; lv_mem_monitor(&gridMemory);
+        std::printf("%s NET + 14k session reserve: free=%zu largest=%zu peak-used=%zu bytes\n",
+                    language.c_str(), gridMemory.free_size, gridMemory.free_biggest_size, gridMemory.max_used);
+        view.gridHide();
+        begin("net-menu"); view.properties(ui::ScopeActions{}, ui::ScopeActions::GridScanner); shot(display);
+        view.measurement(state);
+        if (view.gridData()) { std::puts("NET view not released on measurement return"); return 1; }
+        lv_free(gridSessionReserve);
         // A notice of several lines over the Scope.
         fresh();
         begin("notice");

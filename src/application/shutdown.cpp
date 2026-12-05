@@ -37,6 +37,7 @@ public:
     // open firmware upload is closed and its .TMP removed now (its export ended), so nothing writes the volume
     // after it.
     bool prepare() override {
+        a_.stopGrid(Board::milliseconds(), "Power-off: saving log");
         a_.imageReader_.cancel(); a_.images_.cancelClear(); a_.upload_.cancel();
         a_.closeCaptures();
         a_.closeSessions(false);
@@ -67,11 +68,12 @@ public:
         if (a_.shutdownSequence_.action() != ShutdownAction::PowerOff &&
             (link.active() || link.state() == companion::Link::State::Stopping)) return false;
 #endif
-        return a_.data_.shutdownReady();
+        return a_.data_.shutdownReady() && !a_.gridSaving();
     }
     void cancelRecorders() override {
         a_.data_.scopeRecorder().cancel(true); a_.data_.meterLogger().cancel(true); // Out of time: the .TMPs stay.
         a_.data_.meterSession().cancel(true);
+        a_.cancelGridLog(); // Keep the synchronized NET .TMP if shutdown cannot wait for verification.
         cancelCsvFiles(); // Already ended in prepare(): idempotent.
     }
     // Finished steps, failed or not (each may end after a NOR timeout): watchdog progress.

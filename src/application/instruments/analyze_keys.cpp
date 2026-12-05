@@ -68,6 +68,7 @@ void ApplicationController::analyzeKeys(uint32_t keys, uint32_t now) {
         openPanel(Panel::Acquisition, acquisitionEditor_); return;
     case Actions::Decoder: openDecoder(0); return; // Protocol: Off until chosen.
     case Actions::Bode: openBode(now); return; // Its own panel, or a notice why not.
+    case Actions::GridScanner: openGrid(now); return;
     default:
         if (analyzeAction(row, now)) closePanel();
         return;

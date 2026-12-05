@@ -79,6 +79,8 @@ bool ApplicationController::selectInterleave(scope::InterleaveMode mode, uint32_
 // reconnects); the DMM restores its saved function. Also in Remote and headless (SCPI): no UI then.
 ApplicationController::ModeChange ApplicationController::selectMode(MeasurementMode next, uint32_t now) {
     if (next == state_.mode) return ModeChange::Selected;
+    if (panel_ == Panel::Grid) closeGrid(now);
+    if (gridOwns()) return ModeChange::Busy;
     if (!data_.parallel() && !cancelAuto(now)) return ModeChange::Busy;
     if (panel_ == Panel::Bode) finishBode(now, Tooltip::Done, nullptr); // Any path (SCPI too): the instrument restored first.
     if (bodeOwns()) return ModeChange::Busy; // Its restore refused (busy) or unconfirmed: tried again, then the mode.
@@ -107,7 +109,7 @@ ApplicationController::ModeChange ApplicationController::selectMode(MeasurementM
 }
 bool ApplicationController::setParallel(bool enabled, uint32_t now) {
     if (data_.parallel() == enabled) return true;
-    if (autoBusy() || bodeOwns()) return false;
+    if (autoBusy() || bodeOwns() || gridOwns()) return false;
     const auto previous = data_.measurementMode();
     const bool meterWasEnabled = data_.meterEnabled();
     if (!data_.setParallel(enabled, state_.mode)) return false;

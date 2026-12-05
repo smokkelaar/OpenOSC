@@ -3,6 +3,7 @@
 #include "openosc/settings/tooltips.hpp"
 #include "openosc/ui/components/profile_glyph.hpp"
 #include "openosc/ui/components/bode_view.hpp"
+#include "openosc/ui/components/grid_view.hpp"
 #include "openosc/settings/scope_appearance.hpp"
 #include "openosc/ui/components/scope_styles.hpp"
 #include "openosc/ui/scope/controls.hpp"
@@ -25,6 +26,7 @@ namespace openosc {
 class ApplicationView {
 public:
     ApplicationView() : scope_(host_), meter_(host_), generator_(host_) {}
+    ~ApplicationView();
     void build(const Theme &theme);
     void measurement(const ApplicationState &state);
     void capture(const scope::FrameView &frame, bool held, unsigned channel, DataStatus health);
@@ -154,6 +156,11 @@ public:
     // host's overlay (no Scope elements drawn under it, the keys' bar at the bottom), the menu box hidden.
     ui::BodeView &bode() { return bode_; }
     void bodePlot(const ui::BodeViewData &data);
+    // NET owns no permanent large buffers: allocate its small view only on opening.
+    bool gridPlot(const ui::GridViewData &data);
+    void gridHide();
+    bool gridVisible() const { return grid_ && grid_->visible(); }
+    const ui::GridViewData *gridData() const { return grid_ ? &grid_->data() : nullptr; }
     void powerHold(int percent, const char *title) { powerHold_.show(percent, title); } // PowerHold::percent; -1 hides.
     void uptime(uint64_t elapsedUs);
     void service(uint32_t now);
@@ -218,6 +225,8 @@ private:
     ui::BodeView bode_; // The native UI creates several independent views.
 #endif
     bool bodeHeader_ = false;
+    ui::GridView *grid_ = nullptr;
+    bool gridHeader_ = false;
     bool clockEnabled_ = false;
     // Where the glyph and the right side are: 0 the usual places (Off, outside the Scope), 1 beside the
     // battery icon, 2 beside a text battery with USB/GEN/overview closed up (StatusBarLayout::clock).

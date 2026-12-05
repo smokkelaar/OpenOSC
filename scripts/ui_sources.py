@@ -34,7 +34,8 @@ def ui(root):
         sources += sorted((root / "src/ui" / folder).glob("*.cpp"))
     sources += ["src/acquisition/auto_setup_vertical.cpp", "src/acquisition/auto_setup_timing.cpp"]
     # The decoder's panel, table and strip (CAN frames read by CanFdView); its result sets: RESULTS.
-    sources += ["src/decode/settings.cpp", "src/decode/table_text.cpp", "src/decode/protocols/can_fd_view.cpp"]
+    sources += ["src/decode/settings.cpp", "src/decode/table_text.cpp", "src/decode/protocols/can_fd_view.cpp",
+                "src/decode/protocols/cp.cpp"]
     sources += ["src/calibration/zero_calibration.cpp", "src/calibration/zero_sampler.cpp", "src/calibration/zero_profile.cpp",
                 "src/calibration/gain_calibration.cpp", "src/calibration/gain_profile.cpp", "src/calibration/channel_match.cpp",
                 "src/calibration/scope_calibration.cpp", "src/calibration/scope_scale.cpp", "src/calibration/data.cpp",

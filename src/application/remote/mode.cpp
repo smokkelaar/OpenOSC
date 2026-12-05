@@ -11,6 +11,10 @@ bool ApplicationController::setRemote(bool enabled, const char *left) {
     if (enabled == remote_ && (enabled || uiReady_)) return true;
     if (shots_.busy() || data_.scopeRecording() || data_.dmmBusy() || data_.zeroBusy() || panel_ == Panel::InterleaveMatch) return false;
     const auto now = Board::milliseconds(); if (!cancelAuto(now)) return false;
+    // Busy requests leave the native log running. Restore NET's capture
+    // before attempting the clock and host transition, as for Bode below.
+    if (enabled && panel_ == Panel::Grid) closeGrid(now);
+    if (gridOwns()) return false;
     if (enabled && panel_ == Panel::Bode) finishBode(now, Tooltip::Done, nullptr); // Restored before the clock and the host change.
     if (enabled && bodeOwns()) return false; // Its restore refused (busy) or unconfirmed: tried again, then Remote.
     if (enabled) {

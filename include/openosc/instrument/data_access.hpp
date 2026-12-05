@@ -279,6 +279,7 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     // Interleave CH1; off by default, any other board accepts only off), what keeps a request from it.
     bool selectInterleave(bool on) { return selectInterleave(on ? scope::InterleaveMode::On : scope::InterleaveMode::Off); }
     bool selectInterleave(scope::InterleaveMode mode);
+    scope::InterleaveMode interleaveMode() const { return interleaveMode_; }
     bool interleaveSelected() const;
     uint32_t interleaveBlockers(const ScopeRequest &request) const;
     uint32_t interleaveBlockers() const { return interleaveBlockers(request_); }

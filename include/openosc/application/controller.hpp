@@ -61,6 +61,7 @@ class InstrumentBackend;
 class InstrumentUsb;
 namespace scpi { class Engine; enum class Menu : uint8_t; }
 struct MenuRequest;
+struct GridSession;
 class ApplicationController {
 public:
     ApplicationController(LvglDisplay &display, NorFlash &nor, Filesystem &fs, PreferencesFile &preferences,
@@ -84,6 +85,20 @@ private:
     // the display keeps running. uiReady_: the LVGL UI exists — every view update, render and
     // notification depends on it; false only for the headless fallback of a failed display init.
     bool remote_ = false, uiReady_ = false;
+    GridSession *grid_ = nullptr; // Checked, session-only heap; no acquisition or history arrays in BSS.
+    void openGrid(uint32_t now);
+    void startGrid(uint32_t now);
+    void stopGrid(uint32_t now, const char *reason);
+    void closeGrid(uint32_t now);
+    void serviceGrid(uint32_t now);
+    void showGrid();
+    void gridKeys(const KeyEvents &events, uint32_t keys, uint32_t now);
+    ui::SoftKeys gridSoftKeys() const;
+    bool gridOwns() const;
+    bool gridBusy() const;
+    bool gridSaving() const;
+    const char *gridLogPath() const;
+    void cancelGridLog();
     StallLog stalls_;
     plot::CounterText counterText_;
     uint32_t counterEpoch_ = 0; // Each instrument mode change: the counter overlay's mean starts again.
@@ -485,7 +500,7 @@ private:
     bool restoreAuto();
     void serviceInstruments(uint32_t now);
     void queuePlotSave(uint32_t now);
-    enum class Panel { None, Display, Trigger, Frequency, Meter, MeterAppearance, MeterHold, MeterLog, Sessions, MeterLayout, ScopeLayout, ScopeColors, Analyze, Decoder, Channel, Acquisition, Measurements, Generator, GeneratorLayout, AwgFiles, Confirmation, Images, Captures, Zero, InterleaveMatch, GainMatch, Bode, Companion };
+    enum class Panel { None, Display, Trigger, Frequency, Meter, MeterAppearance, MeterHold, MeterLog, Sessions, MeterLayout, ScopeLayout, ScopeColors, Analyze, Decoder, Channel, Acquisition, Measurements, Generator, GeneratorLayout, AwgFiles, Confirmation, Images, Captures, Zero, InterleaveMatch, GainMatch, Bode, Companion, Grid };
     Panel panel_ = Panel::None;
     // Menus over SCPI (GitHub #333, remote/menus.cpp): a host reads a menu's row by its token and sets it
     // through the panel's own list and apply path (MenuRows), and runs Analyze's and the Bode panel's

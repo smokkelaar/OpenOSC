@@ -8,12 +8,16 @@
 #include "openosc/ui/components/status_bar_layout.hpp"
 #include "openosc/ui/components/status_icons.hpp"
 #include <algorithm>
+#include <new>
 
 namespace openosc {
 namespace {
 // The notice: two lines of IBM Plex 12 over the cards, grown upward to the status bar for a longer one.
 constexpr int ToastX = 8, ToastWidth = 304, ToastHeight = 40, ToastPadding = 4, ToastBottom = 218;
 constexpr int ToastTallest = ToastBottom - ui::StatusBarLayout::Height;
+}
+ApplicationView::~ApplicationView() {
+    if (grid_) { grid_->clear(); grid_->~GridView(); lv_free(grid_); }
 }
 void ApplicationView::build(const Theme &theme) {
     const auto shell = host_.shell(); // A rebuild: the screen in front, restored below.
@@ -32,6 +36,8 @@ void ApplicationView::build(const Theme &theme) {
     if (clock_) lv_obj_delete(clock_);
     bode_.clear();
     bodeHeader_ = false;
+    if (grid_) grid_->clear();
+    gridHeader_ = false;
     clock_ = nullptr; clockInk_ = 0; clockLayout_ = 0; // The icons and the overview below are created at their usual places.
     channelTagChannel_ = NoTriggerChannel;
     overview_.clear();
@@ -84,6 +90,7 @@ void ApplicationView::build(const Theme &theme) {
     lv_obj_add_event_cb(clock_, drawClock, LV_EVENT_DRAW_MAIN, this);
     lv_obj_set_hidden(clock_, true);
     bode_.create(screen, theme); // Over the plot, under the toast (raised when shown).
+    if (grid_ && !grid_->create(screen, theme)) { grid_->~GridView(); lv_free(grid_); grid_ = nullptr; }
     trigger_ = label(screen,"",Layout::level(Layout::Trigger).x+plot::PlotFrame::TagWidth+1,4);
     lv_obj_set_size(trigger_,Layout::LevelWidth-plot::PlotFrame::TagWidth-1,14);
     lv_obj_set_style_text_font(trigger_,ui::Elements::font(12),0);
@@ -113,7 +120,7 @@ void ApplicationView::refreshIndicators() {
     // right side (overview, USB, GEN) lies past the widest state and never gives way.
     using Layout = ui::StatusBarLayout;
     statusRight_ = host_.statusRight();
-    const bool scope = mode_ == MeasurementMode::Oscilloscope && !bodeHeader_;
+    const bool scope = mode_ == MeasurementMode::Oscilloscope && !bodeHeader_ && !gridHeader_;
     overview_.visible(scope);
     const bool trigger = scope && trigger_ && edge_ && Layout::trigger(statusRight_);
     if (trigger_) lv_obj_set_hidden(trigger_, !trigger);
@@ -186,7 +193,7 @@ void ApplicationView::drawClock(lv_event_t *event) {
 void ApplicationView::placeFps(bool force) {
     using Layout = ui::StatusBarLayout;
     if (!fps_ || !trigger_) return; // Not built yet.
-    const bool visible = fpsWanted_ && Layout::clear(statusRight_, Layout::Fps) && !bodeHeader_;
+    const bool visible = fpsWanted_ && Layout::clear(statusRight_, Layout::Fps) && !bodeHeader_ && !gridHeader_;
     if (!force && visible == fpsVisible_) return;
     fpsVisible_ = visible;
     lv_obj_set_hidden(fps_, !visible);
@@ -282,6 +289,7 @@ void ApplicationView::paintShell() {
     refreshTriggerColors(channelTagChannel_);
     overview_.palette(t);
     bode_.colors(t);
+    if (grid_) grid_->colors(t);
     paintClock();
 }
 // The Scope's theme: the base theme under the appearance's look (ScopeStyles); the host repaints the
@@ -299,6 +307,8 @@ void ApplicationView::measurement(const ApplicationState &state) {
     lv_obj_set_hidden(menu_, true);
     bode_.hide();
     bodeHeader_ = false;
+    if (grid_) { grid_->clear(); grid_->~GridView(); lv_free(grid_); grid_ = nullptr; }
+    gridHeader_ = false;
     host_.activate(state.mode);
     paintShell(); // The Scope's appearance or the base theme, by the screen in front.
     ui::InstrumentScreen *screens[] = {&scope_, &meter_, &generator_};
@@ -306,6 +316,7 @@ void ApplicationView::measurement(const ApplicationState &state) {
     refreshIndicators();
 }
 void ApplicationView::bodePlot(const ui::BodeViewData &data) {
+    gridHide();
     host_.overlay(true);
     menuUptime_ = nullptr;
     restoreMenuOrder();
@@ -317,6 +328,34 @@ void ApplicationView::bodePlot(const ui::BodeViewData &data) {
     }
     bode_.show(data);
     if (toastShowing()) lv_obj_move_foreground(toast_); // A notice stays over the plot.
+}
+bool ApplicationView::gridPlot(const ui::GridViewData &data) {
+    if (!grid_) {
+        void *memory = lv_malloc(sizeof(ui::GridView));
+        if (!memory) return false;
+        grid_ = new (memory) ui::GridView();
+        if (!grid_->create(lv_screen_active(), shown())) {
+            grid_->~GridView(); lv_free(grid_); grid_ = nullptr;
+            return false;
+        }
+    }
+    host_.overlay(true);
+    menuUptime_ = nullptr;
+    restoreMenuOrder();
+    lv_obj_set_hidden(menu_, true);
+    bode_.hide(); bodeHeader_ = false;
+    if (!gridHeader_) {
+        gridHeader_ = true;
+        host_.status("NET", ui::StatusTone::Neutral);
+        refreshIndicators();
+    }
+    grid_->show(data);
+    if (toastShowing()) lv_obj_move_foreground(toast_);
+    return true;
+}
+void ApplicationView::gridHide() {
+    if (grid_) grid_->hide();
+    gridHeader_ = false;
 }
 void ApplicationView::generatorActive(bool enabled) {
     if (generatorOn_ == enabled) return;

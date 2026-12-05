@@ -44,6 +44,7 @@ void ApplicationController::pauseHiddenCapture(uint32_t now, bool enumerating) {
 #endif
         || panel_ == Panel::GainMatch // Live capture is the wizard's source.
         || bodeRunning() // A sweep takes records behind its own plot.
+        || gridOwns() // NET continuously consumes the rolling history behind its own plot.
         ;
     if (uiReady_ && view_.overlayActive() && !wirelessIdle && !data_.zeroBusy() && !measuring && !autoBusy() &&
         data_.scopeRequest().trigger.mode == scope::TriggerMode::Auto) hiddenAt_ = now;
@@ -76,6 +77,7 @@ void ApplicationController::refreshSoftKeys() {
     else if (panel_ == Panel::Confirmation) keys = Keys::cancel("");
     else if (panel_ == Panel::Zero) keys = editing ? Keys::list(true) : Keys::cancel(TextId::CalibrationKey);
     else if (panel_ == Panel::InterleaveMatch || panel_ == Panel::GainMatch) keys = Keys::cancel("");
+    else if (panel_ == Panel::Grid) keys = gridSoftKeys();
     else if (panel_ == Panel::Bode && view_.bode().visible()) {
         // Run waits for a restore still unconfirmed (a ZT706S acknowledge): no sweep over it.
         keys.keys[0] = bodeRunning() ? ui::SoftKey{TextId::MsgStop, TextId::MsgSweep, true} : ui::SoftKey{TextId::MsgRun, TextId::MsgSweep, !bodeRestoring()};
@@ -155,6 +157,7 @@ void ApplicationController::nominalNotice(uint32_t now) {
 }
 void ApplicationController::displayData(uint32_t now) {
     refreshSoftKeys();
+    if (panel_ == Panel::Grid) { readouts_.suspend(data_); return; } // Exclusive FFT scratch; NET paints its own copied result.
     nominalNotice(now);
     const bool rolled = uint32_t(now-fpsAt_) >= 1000; // FPS over each second, whatever is shown.
     if (rolled) {

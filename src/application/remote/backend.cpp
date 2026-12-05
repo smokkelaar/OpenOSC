@@ -38,7 +38,7 @@ const scope::FrameMetadata *InstrumentBackend::configuration() const {
 // A Bode sweep's settings in force (bodeOwns, both boards): the generator, the capture and its records are the
 // sweep's; the paths that would change them or hold its records refuse until they are restored.
 bool InstrumentBackend::configure(const ScopeRequest &r, bool level) {
-    if (application_.data_.zeroBusy() || application_.bodeOwns()) return false;
+    if (application_.data_.zeroBusy() || application_.bodeOwns() || application_.gridOwns()) return false;
     auto &a = application_; if (!a.cancelAuto(Board::milliseconds())) return false;
     return a.applyFollowing(r,Board::milliseconds(),ApplicationController::ScopeApply::StageIfHeld,
                             level ? ApplicationController::LevelIntent::Set : ApplicationController::LevelIntent::Follow);
@@ -47,7 +47,7 @@ bool InstrumentBackend::configureScope(const ScopeRequest &r) { return configure
 bool InstrumentBackend::setTrigger(const ScopeRequest &r) { return configure(r, true); }
 void InstrumentBackend::demand() const { application_.data_.frameHosts().demand(host_, Board::milliseconds()); }
 bool InstrumentBackend::run(bool single) {
-    if (application_.data_.zeroBusy() || application_.bodeOwns()) return false;
+    if (application_.data_.zeroBusy() || application_.bodeOwns() || application_.gridOwns()) return false;
     application_.data_.frameHosts().rearm(host_, application_.data_.scopeFrameSequence(), Board::milliseconds());
     // The decoded record kept for hosts is of before the new arm (and a share skips acquireScope's Single
     // stale guard): it goes; the new arm's records are shared again once decoded.
@@ -62,7 +62,7 @@ bool InstrumentBackend::run(bool single) {
 bool InstrumentBackend::autoScale() {
     auto &a=application_;
     if (!a.data_.scopeEnabled() || a.data_.zeroBusy() ||
-        a.data_.scopeRecording() || a.autoBusy() || a.bodeOwns()) return false;
+        a.data_.scopeRecording() || a.autoBusy() || a.bodeOwns() || a.gridOwns()) return false;
     a.startAuto(Board::milliseconds());
     return a.autoBusy();
 }
@@ -70,14 +70,14 @@ bool InstrumentBackend::autoScale() {
 // done are DataAccess's.
 bool InstrumentBackend::forceTrigger() {
     auto &a = application_;
-    if (!a.data_.scopeEnabled() || a.autoBusy() || a.bodeOwns()) return false;
+    if (!a.data_.scopeEnabled() || a.autoBusy() || a.bodeOwns() || a.gridOwns()) return false;
     demand(); // The forced record is read next (Root HIL 2026-11-13: Normal TFOR lost it to the next capture).
     return a.data_.forceScope();
 }
 uint32_t InstrumentBackend::frameSequence() const {
     const auto &a = application_;
     const auto &d = a.data_;
-    if (!d.scopeEnabled() || d.zeroBusy() || a.bodeOwns()) return 0;
+    if (!d.scopeEnabled() || d.zeroBusy() || a.bodeOwns() || a.gridOwns()) return 0;
     demand(); // ACQ:FRAME?: the host polls for the record it will read.
     if (!decodedRecords()) return d.scopeFrameSequence();
     // The decoder on (plan §5.3): the record record() serves: the decoded one kept for hosts, else the
@@ -103,7 +103,7 @@ bool InstrumentBackend::record(scope::FrameLease &out) {
 }
 void InstrumentBackend::stop() {
     auto &a=application_;
-    if (a.bodeOwns()) return;
+    if (a.bodeOwns() || a.gridOwns()) return;
     if (!a.cancelAuto(Board::milliseconds(),true)) return;
     a.data_.holdScope(true); a.dataRefresh_=true;
 }
@@ -112,7 +112,7 @@ bool InstrumentBackend::waiting() const { return application_.data_.scopeWaiting
 bool InstrumentBackend::triggered() const { return application_.data_.scopeTriggered(); }
 const scope::FrameView *InstrumentBackend::frame(bool refresh) {
     if (refresh) releaseFrame();
-    if (application_.bodeOwns()) { releaseFrame(); return nullptr; } // Not a sweep's record: its lease would hold capture.
+    if (application_.bodeOwns() || application_.gridOwns()) { releaseFrame(); return nullptr; } // Not a sweep's record: its lease would hold capture.
     application_.data_.noteFrameDemand(Board::milliseconds());
     demand();
     if (!lease_.valid() && !record(lease_)) return nullptr;
@@ -201,9 +201,9 @@ uint32_t InstrumentBackend::operationTimeoutMs() const {
 DataStatus InstrumentBackend::operationStatus() const { return application_.data_.dmmCommandStatus(); }
 generator::Snapshot InstrumentBackend::generator() const { return application_.data_.generator().snapshot(); }
 bool InstrumentBackend::configureGenerator(const generator::Settings &s) {
-    return !application_.bodeOwns() && application_.applyGenerator(s,Board::milliseconds());
+    return !(application_.bodeOwns() || application_.gridOwns()) && application_.applyGenerator(s,Board::milliseconds());
 }
-bool InstrumentBackend::output(bool value) { return !application_.bodeOwns() && application_.requestGeneratorOutput(value, Board::milliseconds()); }
+bool InstrumentBackend::output(bool value) { return !(application_.bodeOwns() || application_.gridOwns()) && application_.requestGeneratorOutput(value, Board::milliseconds()); }
 scpi::Backend::InterleaveStatus InstrumentBackend::interleave() const {
     const auto &a = application_;
     const uint32_t blockers = a.data_.interleaveBlockers();
@@ -213,10 +213,10 @@ scpi::Backend::InterleaveStatus InstrumentBackend::interleave() const {
             features.interleaveControl(), mode == scope::InterleaveMode::Auto}; // Auto: both boards' own rule.
 }
 bool InstrumentBackend::interleave(bool on) {
-    if (application_.bodeOwns()) return false;
+    if (application_.bodeOwns() || application_.gridOwns()) return false;
     return application_.selectInterleave(on ? scope::InterleaveMode::On : scope::InterleaveMode::Off, Board::milliseconds());
 }
-bool InstrumentBackend::interleaveAuto() { return !application_.bodeOwns() && application_.selectInterleave(scope::InterleaveMode::Auto, Board::milliseconds()); }
+bool InstrumentBackend::interleaveAuto() { return !(application_.bodeOwns() || application_.gridOwns()) && application_.selectInterleave(scope::InterleaveMode::Auto, Board::milliseconds()); }
 bool InstrumentBackend::generatorStartup() const { return application_.prefs_.generatorStartup; }
 bool InstrumentBackend::generatorStartup(bool restore) {
     auto &a = application_;
@@ -268,7 +268,7 @@ int InstrumentBackend::coreMhz(uint32_t mhz) {
     while (mode < RunModeCount && RunModes[mode].coreHz != mhz * 1000000ULL) ++mode;
     if (mode == RunModeCount) return -224; // Only the profiles of the Settings menu.
     if (!RemoteClock::allowed(mode, application_.remote_)) return -221; // Remote keeps 200 MHz.
-    if (application_.bodeOwns()) return -221; // The generator and the capture are the sweep's (the DAC's clock too).
+    if (application_.bodeOwns() || application_.gridOwns()) return -221; // The generator and the capture are the sweep's (the DAC's clock too).
     switch (application_.changeRunMode(mode, Board::milliseconds(), RemoteClock::persists(application_.remote_)).outcome) {
     case RunModeSwitch::Outcome::Applied:
     case RunModeSwitch::Outcome::Unchanged: return 0;
@@ -347,6 +347,9 @@ int InstrumentBackend::fileDelete(const char *path) {
     const char *recording = a.data_.meterSession().active() ? a.data_.meterSession().path() : nullptr;
     const size_t length = recording ? std::strlen(recording) : 0;
     const bool written = length > 3 && std::strlen(path) == length && !strncasecmp(path, recording, length - 3);
+    const char *netRecording = a.gridLogPath();
+    const size_t netLength = netRecording ? std::strlen(netRecording) : 0;
+    if (netLength > 3 && std::strlen(path) == netLength && !strncasecmp(path, netRecording, netLength - 3)) return -221;
     if (written || (a.sessionsBrowsing() && !strncasecmp(path, storage::Layout::Logs, std::strlen(storage::Layout::Logs)))) return -221;
     if (storage::openReaders || (shots && (a.imageReader_.busy() || a.images_.clearing() || a.panel_ == ApplicationController::Panel::Images ||
         (a.panel_ == ApplicationController::Panel::Confirmation && a.confirmationImages_)))) return -221; // Being read or browsed.
@@ -429,7 +432,7 @@ int InstrumentBackend::calibrate(Calibration kind, unsigned channel, unsigned ra
     const uint32_t now = Board::milliseconds();
     if (a.recoveryPending_ || a.shutdown_ != ShutdownAction::None || a.shutdownSequence_.active() ||
         !a.uiReady_ || a.state_.mode != MeasurementMode::Oscilloscope || !a.data_.scopeEnabled() ||
-        a.remote_ || a.bodeOwns() || a.autoBusy() ||
+        a.remote_ || a.bodeOwns() || a.gridOwns() || a.autoBusy() ||
         a.data_.zeroBusy() || a.data_.interleaveMeasurement().active() || a.confirmationHandler_ ||
         a.panel_ != Panel::None || a.state_.settingsOpen || InputService::injecting()) return -221; // A key in flight would cancel it.
     switch (kind) {

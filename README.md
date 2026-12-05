@@ -14,6 +14,12 @@ Open-source firmware for the **ZT703S** and **ZT706S** handheld oscilloscope mul
 OpenOSC replaces the stock application with its own oscilloscope, multimeter and signal generator
 firmware. It also adds a small Recovery bootloader that updates the firmware from a USB drive.
 
+This branch includes an experimental [standalone NET scanner](docs/NET_SCANNER.md):
+0–10 Hz amplitude/frequency/residual-voltage spectra, a highlighted 3–4 Hz band,
+one-hour trend and CSV logging. A day of live monitoring uses the Windows app's
+separate raw-sample acquisition and analysis. Read the [input and isolation research](docs/NET_INPUT_RESEARCH.md)
+before connecting a voltage sensor; the BNC inputs must not be connected directly to mains.
+
 **Documentation:** the [wiki](https://github.com/bve/OpenOSC/wiki) has a user guide for every
 instrument, the SCPI reference, troubleshooting and pages for contributors.
 
