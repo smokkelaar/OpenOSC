@@ -361,6 +361,32 @@ bool Engine::waveformCommand(const Command &c) {
         else if (Header::word(c.argument, "PEAK")) wavePeak_ = true;
         else if (Header::word(c.argument, "STRide")) wavePeak_ = false;
         else error(-224);
+    } else if (match("WAVeform:BUFFer:CLEar")) {
+        if (c.query || *c.argument) error(-108,c.query);
+        else dropSavedFrame();
+    } else if (match("WAVeform:BUFFer:SAVE")) {
+        if (!c.query) { error(-109); return true; }
+        const auto *f = backend_.held() ? frame() : nullptr;
+        if (!f || savedTicket_) { error(-221,true); return true; }
+        const auto &m = f->metadata();
+        if (!m.channels[0].enabled || !m.channels[0].calibrated || m.channels[1].enabled ||
+            !m.samples || m.samples > 131072 || !m.samplesPerSecond.valid() || waveStart_ != 1 ||
+            (waveStop_ && waveStop_ < m.samples) || wavePoints_ || wavePeak_) { error(-221,true); return true; }
+        char pre[160], header[192];
+        if (!preamble(m,0,true,pre,sizeof pre)) { error(-230,true); return true; }
+        const uint32_t seq = m.sequence;
+        const int n = std::snprintf(header,sizeof header,"%lu,1\nCHAN1,%s\n",(unsigned long)seq,pre);
+        if (n <= 0 || size_t(n) >= sizeof header ||
+            !(savedTicket_ = backend_.bufferCh1(*f,header,size_t(n)))) { error(-200,true); return true; }
+        savedBytes_ = uint32_t(n) + m.samples;
+        backend_.releaseFrame(); preambleChannels_ = 0;
+        reply("%lu",(unsigned long)seq);
+    } else if (match("WAVeform:BUFFer:DATA")) {
+        if (!c.query || !savedTicket_) { error(-221,c.query); return true; }
+        screenTicket_ = savedTicket_; savedTicket_ = 0;
+        streamBytes_ = savedBytes_; savedBytes_ = 0;
+        reply("#9%09lu",(unsigned long)streamBytes_);
+        screenBinary_ = true; screenAt_ = 0;
     } else if (match("WAVeform:SNAPshot")) {
         if (c.query || *c.argument) error(-108,c.query);
         else { backend_.releaseFrame(); preambleChannels_ = 0; }

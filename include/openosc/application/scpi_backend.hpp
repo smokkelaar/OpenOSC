@@ -81,6 +81,10 @@ public:
     size_t bootTimes(char *out, size_t size) const override;
     size_t meterPacket(const uint8_t *&data) const override;
     uint32_t screenCapture() override;
+    uint32_t bufferCh1(const scope::FrameView &, const char *, size_t) override;
+private:
+    uint32_t rawTicket_ = 0, rawBytes_ = 0;
+public:
     void screenEnd(uint32_t ticket) override;
     size_t screenRead(uint32_t ticket, uint32_t offset, uint8_t *out, size_t size) override;
     bool factoryCalibration(FactoryCalibration &) const override;

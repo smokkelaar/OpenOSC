@@ -63,7 +63,7 @@ bool Engine::common(const Command &c) {
         else {
             char count[16]; std::snprintf(count,sizeof count,"%lu",(unsigned long)ScreenBytes);
             reply("#%u%s",unsigned(std::strlen(count)),count);
-            screenBinary_ = true; screenAt_ = 0;
+            screenBinary_ = true; screenAt_ = 0; streamBytes_ = ScreenBytes;
         }
     } else if (match("SYSTem:KEY")) {
         // SYSTem:KEY <name>[,<ms>]: a panel key held for ms (default 100) through the real input path; MODE,

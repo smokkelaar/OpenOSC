@@ -171,6 +171,8 @@ public:
     // display or the buffer in use). screenRead answers 0 for a ticket that is no longer the lease
     // (expired and taken by a screenshot, an image or another stream): the engine then pads with -230.
     virtual uint32_t screenCapture() { return 0; }
+    // Frozen BYTE record in the same ticketed SRAM as a screen snapshot.
+    virtual uint32_t bufferCh1(const scope::FrameView &, const char *, size_t) { return 0; }
     virtual size_t screenRead(uint32_t, uint32_t, uint8_t *, size_t) { return 0; }
     virtual void screenEnd(uint32_t) {} // The stream finished or was dropped: that lease is free.
     // The factory calibration record as this boot decoded it (SYST:CAL:FACT?, docs/SCPI.md), from the

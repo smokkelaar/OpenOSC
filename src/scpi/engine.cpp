@@ -53,14 +53,14 @@ void Engine::endScreen() {
 void Engine::discardOutput() {
     ++generation_;
     endMeasure(); backend_.releaseFrame();
-    endDecode(); endScreen(); endFile(); endWave();
+    endDecode(); endScreen(); dropSavedFrame(); endFile(); endWave();
     responseSize_ = responseAt_ = binaryBytes_ = binarySent_ = padding_ = screenAt_ = arbitraryAt_ = arbitraryBytes_ = 0;
     binary_ = suffix_ = waitingOperation_ = waitingReading_ = waitingWaveform_ = waitingGenerator_ = screenBinary_ = arbitraryBinary_ = false;
     completion_ = Completion::None;
 }
 void Engine::reset() {
     ++generation_;
-    endMeasure(); parser_.reset(); dropBlock(); errors_.clear(); backend_.endSession(); endDecode(); endScreen(); endFile(); endWave();
+    endMeasure(); parser_.reset(); dropBlock(); errors_.clear(); backend_.endSession(); endDecode(); endScreen(); dropSavedFrame(); endFile(); endWave();
     responseSize_ = responseAt_ = binaryBytes_ = binarySent_ = padding_ = screenAt_ = arbitraryAt_ = arbitraryBytes_ = 0;
     binary_ = suffix_ = waitingOperation_ = waitingReading_ = inputPending_ = false;
     waitingWaveform_ = waitingGenerator_ = screenBinary_ = arbitraryBinary_ = false;
@@ -78,7 +78,7 @@ size_t Engine::unstaged() const {
 size_t Engine::available() const {
     return responseSize_ - responseAt_ + (binary_ ? (peakStream_ ? waveEnd_ - waveAt_ : binaryBytes_ - binarySent_) : 0) +
            (decodeBinary_ ? decodeTotal_ - decodeSent_ : 0) +
-           (screenBinary_ ? ScreenBytes - screenAt_ : 0) + (arbitraryBinary_ ? arbitraryBytes_ - arbitraryAt_ : 0) + (fileBinary_ ? stageEnd_ - stageAt_ : 0) + padding_ + unsigned(suffix_ && !more()); // The LF only with the file's last bytes.
+           (screenBinary_ ? streamBytes_ - screenAt_ : 0) + (arbitraryBinary_ ? arbitraryBytes_ - arbitraryAt_ : 0) + (fileBinary_ ? stageEnd_ - stageAt_ : 0) + padding_ + unsigned(suffix_ && !more()); // The LF only with the file's last bytes.
 }
 size_t Engine::read(uint8_t *output, size_t capacity) {
     if (!output || !capacity) return 0;
@@ -113,12 +113,12 @@ size_t Engine::read(uint8_t *output, size_t capacity) {
         }
     }
     // DISP:DATA?: the leased BMP; a lease that went (expired and taken) pads the block like a lost frame.
-    if (screenBinary_ && used < capacity && responseAt_ == responseSize_ && screenAt_ < ScreenBytes) {
-        const size_t want = std::min<size_t>(ScreenBytes - screenAt_, capacity - used);
+    if (screenBinary_ && used < capacity && responseAt_ == responseSize_ && screenAt_ < streamBytes_) {
+        const size_t want = std::min<size_t>(streamBytes_ - screenAt_, capacity - used);
         const size_t n = screenTicket_ ? backend_.screenRead(screenTicket_, screenAt_, output + used, want) : 0;
-        if (!n) { padding_ = ScreenBytes - screenAt_; screenAt_ = ScreenBytes; errors_.push(-230); }
+        if (!n) { padding_ = streamBytes_ - screenAt_; screenAt_ = streamBytes_; errors_.push(-230); }
         else { used += n; screenAt_ += uint32_t(n); }
-        if (screenAt_ == ScreenBytes) endScreen(); // Every byte sent (or owed as padding): the buffer is free.
+        if (screenAt_ == streamBytes_) endScreen(); // Every byte sent (or owed as padding): the buffer is free.
     }
     // SOUR:ARB:DATA?: the waveform loaded when it was asked; another one loaded meanwhile pads it.
     if (arbitraryBinary_ && used < capacity && responseAt_ == responseSize_ && arbitraryAt_ < arbitraryBytes_) {
@@ -133,7 +133,7 @@ size_t Engine::read(uint8_t *output, size_t capacity) {
     }
     while (used < capacity && padding_) { output[used++] = 0; --padding_; }
     if (used < capacity && suffix_ && !padding_ && (!binary_ || binarySent_ == binaryBytes_) && (!decodeBinary_ || decodeSent_ == decodeTotal_) &&
-        (!screenBinary_ || screenAt_ == ScreenBytes) && (!arbitraryBinary_ || arbitraryAt_ == arbitraryBytes_) && fileDone()) {
+        (!screenBinary_ || screenAt_ == streamBytes_) && (!arbitraryBinary_ || arbitraryAt_ == arbitraryBytes_) && fileDone()) {
         output[used++] = '\n'; suffix_ = false; binary_ = false; decodeBinary_ = false; screenBinary_ = false; arbitraryBinary_ = false;
         endFile(); endWave();
     }

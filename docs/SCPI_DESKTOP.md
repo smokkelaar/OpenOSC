@@ -136,6 +136,9 @@ generation remains available separately with `WAV:KEY?`.
 
 | Command | Result |
 | --- | --- |
+| `WAV:BUFF:SAVE?` | Stage a held, complete CH1-only byte record in RAM and return its sequence. Requires the `RAWBUF` capability, up to 131072 points, START 1, STOP covering the entire record, POIN 0, and STRide. Read `WAV:CAP?` first to retain the capture metadata. |
+| `WAV:BUFF:DATA?` | Consume the staged record once, in the same block format as `WAV:FRAM?`. The host can select its next trigger and issue `SING` before reading. Check `SYST:ERR?` after the block before accepting its data. |
+| `WAV:BUFF:CLE` | Release a staged record. A second SAVE while a record is pending is rejected. The stage shares RAM with display image transfers. If SAVE reports -200, the held frame can still be downloaded directly. |
 | `WAV:FRAM?` | Fetch the enabled, calibrated channels from one acquisition. Uses the session's `WAV:STAR`, `WAV:STOP`, `WAV:POIN` and `WAV:POIN:MODE` settings. |
 | `WAV:VIEW? [buckets]` | Fetch a min/max preview of the window selected by `WAV:STAR` and `WAV:STOP`. The default is 320 buckets. The range is 100 to 1024. |
 | `WAV:POIN:MODE STR` | Send every stride-th sample when `WAV:POIN` is nonzero. This is the default. |

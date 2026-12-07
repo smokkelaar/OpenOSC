@@ -407,9 +407,36 @@ uint32_t InstrumentBackend::screenCapture() {
     std::memcpy(screenshot::previewMemory(), a.display_.frame(), BmpImage::PixelBytes);
     return ticket;
 }
-void InstrumentBackend::screenEnd(uint32_t ticket) { application_.screenLease_.end(ticket); }
+uint32_t InstrumentBackend::bufferCh1(const scope::FrameView &frame, const char *header, size_t length) {
+    auto &a = application_;
+    const uint32_t points = frame.metadata().samples;
+    if (!points || length > BmpImage::PixelBytes || points > BmpImage::PixelBytes - length ||
+        a.shots_.busy() || a.imageShowing_ || a.imageReader_.busy()) return 0;
+    const uint32_t ticket = a.screenLease_.take(Board::milliseconds());
+    if (!ticket) return 0;
+    auto *dst = reinterpret_cast<uint8_t *>(screenshot::previewMemory());
+    std::memcpy(dst, header, length);
+    dst += length;
+    auto cursor = frame.cursor(scope::Channel::Ch1, 0);
+    if (cursor.run(points, [&](int16_t code) { *dst++ = uint8_t(code + 128); }) != points) {
+        a.screenLease_.end(ticket);
+        return 0;
+    }
+    rawBytes_ = uint32_t(length) + points;
+    return rawTicket_ = ticket;
+}
+void InstrumentBackend::screenEnd(uint32_t ticket) {
+    application_.screenLease_.end(ticket);
+    if (ticket == rawTicket_) rawTicket_ = rawBytes_ = 0;
+}
 size_t InstrumentBackend::screenRead(uint32_t ticket, uint32_t offset, uint8_t *out, size_t size) {
     if (!application_.screenLease_.read(ticket, Board::milliseconds())) return 0; // Gone: the engine pads (-230).
+    if (ticket == rawTicket_) {
+        if (offset >= rawBytes_) return 0;
+        if (size > rawBytes_ - offset) size = rawBytes_ - offset;
+        std::memcpy(out, reinterpret_cast<const uint8_t *>(screenshot::previewMemory()) + offset, size);
+        return size;
+    }
     return BmpImage(screenshot::previewMemory()).read(offset, out, size);
 }
 bool InstrumentBackend::factoryCalibration(FactoryCalibration &f) const {

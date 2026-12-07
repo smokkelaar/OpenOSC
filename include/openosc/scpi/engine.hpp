@@ -195,6 +195,8 @@ private:
     uint32_t screenTicket_ = 0; // This engine's DISP:DATA? lease of the preview buffer (0: none; Backend::screenEnd).
     void endScreen();
     uint32_t screenAt_ = 0;
+    uint32_t streamBytes_ = 0, savedTicket_ = 0, savedBytes_ = 0;
+    void dropSavedFrame() { backend_.screenEnd(savedTicket_); savedTicket_ = savedBytes_ = 0; }
     static constexpr uint32_t ScreenBytes = BmpImage::FileBytes;
     uint8_t ese_ = 0, sre_ = 0;
     uint32_t generatorFaults_ = 0; // generator::Snapshot::faults as last seen (Engine::poll).
