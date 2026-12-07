@@ -99,7 +99,9 @@ DecoderProperties::DecoderProperties(const decoding::Settings &settings) : setti
 void DecoderProperties::layout() {
     count_ = 0;
     const auto add = [this](R r) { if (count_ < MaximumRows) rows_[count_++] = r; };
-    add(R::Protocol); add(R::View); add(R::Update);
+    add(R::Protocol);
+    if (settings_.protocol == Protocol::ControlPilot) add(R::Line);
+    add(R::View); add(R::Update);
     const auto &s = settings_;
     switch (s.protocol) {
     case Protocol::Uart: case Protocol::Rs232:
@@ -116,7 +118,7 @@ void DecoderProperties::layout() {
     case Protocol::Ws2812: add(R::Line); break;
     case Protocol::Ir: add(R::Line); break;
     case Protocol::Mdio: add(R::Line); break; // MDC's channel; MDIO on the other.
-    case Protocol::ControlPilot: add(R::Line); break;
+    case Protocol::ControlPilot: break;
     case Protocol::Can: for (R r : {R::CanSource, R::CanBitrate, R::SamplePoint, R::DataBitrate, R::DataSamplePoint}) add(r); break;
     case Protocol::Rs485: case Protocol::Dmx512: case Protocol::Modbus:
         add(R::Rs485Source);
@@ -150,6 +152,7 @@ unsigned DecoderProperties::index(Row r) const {
 const char *DecoderProperties::notice() const {
     if (refused_ != TextId::Count) return tr(refused_);
     if (!settings_.enabled) return tr(TextId::DecoderNoticeOff);
+    if (settings_.protocol == Protocol::ControlPilot) return "Direct BNC (1x): select CP channel.";
     if (settings_.protocol == Protocol::Spi) return tr(TextId::DecoderNoticeSpi);
     if (settings_.protocol == Protocol::Can) return tr(TextId::DecoderNoticeCan);
     if (settings_.protocol == Protocol::Rs232) return tr(TextId::DecoderNoticeRs232);
@@ -347,7 +350,13 @@ bool DecoderProperties::choose(unsigned i, unsigned index) {
     switch (row(i)) {
     case R::Protocol:
         if (index == 0) s.enabled = 0;
-        else { s.protocol = ProtocolChoices[index]; s.enabled = 1; }
+        else {
+            s.protocol = ProtocolChoices[index]; s.enabled = 1;
+            if (s.protocol == Protocol::ControlPilot) {
+                s.view = decoding::View::Table;
+                s.update = decoding::Update::Complete;
+            }
+        }
         break;
     case R::View: s.view = decoding::View(index); break;
     case R::Update:

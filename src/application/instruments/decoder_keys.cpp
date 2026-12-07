@@ -1,4 +1,5 @@
 #include "openosc/application/controller.hpp"
+#include "openosc/acquisition/control_pilot.hpp"
 #include "openosc/i18n/text.hpp"
 #include "openosc/platform/input.hpp"
 #include "openosc/decode/protocols/cp.hpp"
@@ -165,6 +166,10 @@ bool ApplicationController::remoteDecoder(const decoding::Settings &settings, ui
 }
 // Out of line: its buffers stay out of panelKeys' frame (on the deepest run() chain, test_stack_budget).
 __attribute__((noinline)) void ApplicationController::decoderPanelKeys(uint32_t keys, uint32_t now) {
+    const auto editedRow = decoderEditor_.row(navigator_.row());
+    const bool cpField = editedRow == ui::DecoderProperties::Row::Protocol || editedRow == ui::DecoderProperties::Row::Line;
+    const bool confirmAgain = cpField && keys == Keypad::Menu && navigator_.mode() == ui::PropertyNavigator::Mode::Choice &&
+        decoderEditor_.settings().enabled && decoderEditor_.settings().protocol == decoding::Protocol::ControlPilot;
     const auto key = fieldKeys(keys, decoderEditor_, now);
     if (key == FieldKey::Action) { // Save CSV: the result its value named. Detect baud: search, or apply.
         const auto row = decoderEditor_.row(navigator_.row());
@@ -174,8 +179,21 @@ __attribute__((noinline)) void ApplicationController::decoderPanelKeys(uint32_t 
         view_.properties(decoderEditor_, navigator_);
         return;
     }
-    if (key != FieldKey::Committed) return;
-    applyDecoder(decoderEditor_.settings(), now);
+    if (key != FieldKey::Committed && !confirmAgain) return;
+    const auto &settings = decoderEditor_.settings();
+    if (settings.enabled && settings.protocol == decoding::Protocol::ControlPilot && cpField) {
+        ScopeRequest request = data_.scopeRequest();
+        scope::configureControlPilot(request, settings.channel);
+        const auto scale = data_.scopeChannelFor(request, settings.channel);
+        if (scale.calibrated) request.trigger.level = int16_t(std::clamp(std::lround(scale.zeroCode), -127L, 127L));
+        if (!applyScope(request, now, ScopeApply::Resume)) {
+            openDecoder(0);
+            view_.notify(Tooltip::Unavailable, "CP setup failed. Select channel again.", now);
+            return;
+        }
+        triggerFollow_.forget();
+    }
+    applyDecoder(settings, now);
     // The editor stays (its LIN ID cursor too) unless the settings in force differ from it.
     if (decoderEditor_.settings() != prefs_.scope.decoder) decoderEditor_ = ui::DecoderProperties(prefs_.scope.decoder);
     decoderSummary();

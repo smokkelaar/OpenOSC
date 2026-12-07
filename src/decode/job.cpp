@@ -62,7 +62,7 @@ DecodeStatus DecodeJob::prepare(const scope::FrameMetadata &m, ResultSet &set) {
     if (const auto status = sourceStatus(m); status != DecodeStatus::Decoding) return status;
     minPulse_ = 0; // The minimum pulse in points of this record (0: off), rounded up.
     uint32_t minPulseNs = settings_.minPulseNs;
-    if (settings_.protocol == Protocol::ControlPilot && minPulseNs < protocols::CpMinimumPulseNs)
+    if (settings_.protocol == Protocol::ControlPilot)
         minPulseNs = protocols::CpMinimumPulseNs;
     if (minPulseNs && m.samplesPerSecond.valid())
         minPulse_ = uint32_t(std::ceil(double(minPulseNs) * m.samplesPerSecond.value() / 1e9));

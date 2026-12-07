@@ -1,3 +1,17 @@
+EV CP automatic setup (ZT703S, direct 1x BNC)
+
+In the scope protocol menu select EV CP, then choose the CP input CH1 or CH2.
+Confirming the same CP channel again reapplies the setup. The selected input
+gets DC coupling, 5 V/div, centred zero, 1 ms/div, 64 Ki samples, and a rising
+Auto trigger near zero. The other input is switched off. Acquisition resumes
+even from HOLD. These settings also measure steady CP levels without PWM.
+A disconnected input near zero can look like state E.
+
+Both inputs support the analog CP measurement. For digital PLC use the
+Windows app's live HPGP receiver and its separate acquisition settings.
+CH2 is the default in the tested setup. CH1 interleaving is a different
+acquisition mode and has no demonstrated beacon reception advantage here.
+
 CP display correction - 2026-12-04
 
 Live view

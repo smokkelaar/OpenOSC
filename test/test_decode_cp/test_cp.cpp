@@ -1,4 +1,5 @@
 #include "openosc/decode/cp_history.hpp"
+#include "openosc/acquisition/control_pilot.hpp"
 #include "openosc/decode/threshold.hpp"
 #include "openosc/decode/table_text.hpp"
 #include <cstring>
@@ -311,8 +312,35 @@ void test_current_limit_boundaries_and_invalid_frequency() {
     TEST_ASSERT_EQUAL_UINT32(0, cpCurrentLimit(160, 2000000));
 }
 
+void test_cp_setup_replaces_previous_acquisition() {
+    using namespace openosc::scope;
+    for (unsigned c : {0u, 1u}) {
+        openosc::ScopeRequest r;
+        r.setChannel(c, false);
+        r.frontend.coupling[c] = Coupling::Ac;
+        r.frontend.range[c] = 0;
+        r.frontend.position[c] = 150;
+        r.probeNumerator[c] = 10;
+        r.trigger.mode = TriggerMode::Single;
+        r.trigger.type = TriggerType::Width;
+        r.timebaseNs = 500000000;
+        r.recordPoints = RecordBudget::Maximum;
+        configureControlPilot(r, c);
+        TEST_ASSERT_TRUE(r.frontend.enabled[c] && !r.frontend.enabled[c ^ 1]);
+        TEST_ASSERT_TRUE(r.frontend.coupling[c] == Coupling::Dc);
+        TEST_ASSERT_EQUAL_UINT32(5000, VoltageRanges::millivolts(r.frontend.range[c]));
+        TEST_ASSERT_EQUAL_INT(80, r.frontend.position[c]);
+        TEST_ASSERT_EQUAL_UINT32(1, r.probeNumerator[c]);
+        TEST_ASSERT_TRUE(r.trigger.channel == Channel(c) && r.trigger.mode == TriggerMode::Auto && !r.trigger.qualified());
+        TEST_ASSERT_EQUAL_UINT32(1000000, r.timebaseNs);
+        TEST_ASSERT_EQUAL_UINT32(65536, r.depth());
+        TEST_ASSERT_FALSE(r.rolling());
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_cp_setup_replaces_previous_acquisition);
     RUN_TEST(test_voltage_levels_map_to_the_six_iec_states_only);
     RUN_TEST(test_state_windows_and_invalid_levels);
     RUN_TEST(test_pwm_duty_is_kept_separate_from_the_iec_state);
