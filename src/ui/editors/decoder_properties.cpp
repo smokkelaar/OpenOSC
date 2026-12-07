@@ -100,7 +100,6 @@ void DecoderProperties::layout() {
     count_ = 0;
     const auto add = [this](R r) { if (count_ < MaximumRows) rows_[count_++] = r; };
     add(R::Protocol);
-    if (settings_.protocol == Protocol::ControlPilot) add(R::Line);
     add(R::View); add(R::Update);
     const auto &s = settings_;
     switch (s.protocol) {
@@ -152,7 +151,7 @@ unsigned DecoderProperties::index(Row r) const {
 const char *DecoderProperties::notice() const {
     if (refused_ != TextId::Count) return tr(refused_);
     if (!settings_.enabled) return tr(TextId::DecoderNoticeOff);
-    if (settings_.protocol == Protocol::ControlPilot) return "Direct BNC (1x): select CP channel.";
+    if (settings_.protocol == Protocol::ControlPilot) return "Connect CP to CH1 (1x BNC).";
     if (settings_.protocol == Protocol::Spi) return tr(TextId::DecoderNoticeSpi);
     if (settings_.protocol == Protocol::Can) return tr(TextId::DecoderNoticeCan);
     if (settings_.protocol == Protocol::Rs232) return tr(TextId::DecoderNoticeRs232);
@@ -353,6 +352,7 @@ bool DecoderProperties::choose(unsigned i, unsigned index) {
         else {
             s.protocol = ProtocolChoices[index]; s.enabled = 1;
             if (s.protocol == Protocol::ControlPilot) {
+                s.channel = 0;
                 s.view = decoding::View::Table;
                 s.update = decoding::Update::Complete;
             }

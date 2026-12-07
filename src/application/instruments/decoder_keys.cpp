@@ -148,11 +148,33 @@ void ApplicationController::applyDecoder(const decoding::Settings &settings, uin
     changed(now);
     dataRefresh_ = true;
 }
+bool ApplicationController::setupControlPilot(uint32_t now) {
+    auto request = data_.scopeRequest();
+    scope::configureControlPilot(request);
+    const auto scale = data_.scopeChannelFor(request, 0);
+    if (scale.calibrated) request.trigger.level = int16_t(std::clamp(std::lround(scale.zeroCode), -127L, 127L));
+    const auto previous = data_.interleaveMode();
+    if (!data_.selectInterleave(scope::InterleaveMode::On)) return false;
+    if (!applyScope(request, now, ScopeApply::Resume)) {
+        data_.selectInterleave(previous);
+        return false;
+    }
+    selectedChannel_ = 0;
+    if (prefs_.scope.interleave != unsigned(scope::InterleaveMode::On)) {
+        prefs_.scope.interleave = unsigned(scope::InterleaveMode::On);
+        changed(now);
+    }
+    return true;
+}
 // DECode: settings (GitHub #217), the same path as a committed field. An open decoder panel is rebuilt
 // from the settings in force, on the same row where it still has it: a list or number edit in progress
 // there is dropped (the host's change wins, as SYST:POW:TIM's over Settings).
 bool ApplicationController::remoteDecoder(const decoding::Settings &settings, uint32_t now) {
     if (!settings.valid()) return false;
+    if (settings.enabled && settings.protocol == decoding::Protocol::ControlPilot) {
+        if (settings.channel != 0) return false;
+        if ((!prefs_.scope.decoder.enabled || prefs_.scope.decoder.protocol != settings.protocol) && !setupControlPilot(now)) return false;
+    }
     if (settings == prefs_.scope.decoder) return true;
     applyDecoder(settings, now);
     if (panel_ != Panel::Decoder) return true;
@@ -167,7 +189,7 @@ bool ApplicationController::remoteDecoder(const decoding::Settings &settings, ui
 // Out of line: its buffers stay out of panelKeys' frame (on the deepest run() chain, test_stack_budget).
 __attribute__((noinline)) void ApplicationController::decoderPanelKeys(uint32_t keys, uint32_t now) {
     const auto editedRow = decoderEditor_.row(navigator_.row());
-    const bool cpField = editedRow == ui::DecoderProperties::Row::Protocol || editedRow == ui::DecoderProperties::Row::Line;
+    const bool cpField = editedRow == ui::DecoderProperties::Row::Protocol;
     const bool confirmAgain = cpField && keys == Keypad::Menu && navigator_.mode() == ui::PropertyNavigator::Mode::Choice &&
         decoderEditor_.settings().enabled && decoderEditor_.settings().protocol == decoding::Protocol::ControlPilot;
     const auto key = fieldKeys(keys, decoderEditor_, now);
@@ -182,13 +204,9 @@ __attribute__((noinline)) void ApplicationController::decoderPanelKeys(uint32_t 
     if (key != FieldKey::Committed && !confirmAgain) return;
     const auto &settings = decoderEditor_.settings();
     if (settings.enabled && settings.protocol == decoding::Protocol::ControlPilot && cpField) {
-        ScopeRequest request = data_.scopeRequest();
-        scope::configureControlPilot(request, settings.channel);
-        const auto scale = data_.scopeChannelFor(request, settings.channel);
-        if (scale.calibrated) request.trigger.level = int16_t(std::clamp(std::lround(scale.zeroCode), -127L, 127L));
-        if (!applyScope(request, now, ScopeApply::Resume)) {
+        if (!setupControlPilot(now)) {
             openDecoder(0);
-            view_.notify(Tooltip::Unavailable, "CP setup failed. Select channel again.", now);
+            view_.notify(Tooltip::Unavailable, "CH1 setup failed. Select EV CP again.", now);
             return;
         }
         triggerFollow_.forget();

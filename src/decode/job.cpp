@@ -82,7 +82,8 @@ DecodeStatus DecodeJob::prepare(const scope::FrameMetadata &m, ResultSet &set) {
             if (!(sources >> c & 1)) continue;
             // The scale and the threshold itself now (Auto: its band is known once the swing is).
             const int32_t threshold = settings_.protocol == Protocol::ControlPilot ? 0 : settings_.threshold(c);
-            const auto codes = ThresholdCodes::of(m.channels[c], threshold, automatic ? 0 : settings_.hysteresisMv);
+            const uint32_t hysteresis = settings_.protocol == Protocol::ControlPilot ? 200u : settings_.hysteresisMv;
+            const auto codes = ThresholdCodes::of(m.channels[c], threshold, automatic ? 0 : hysteresis);
             if (codes.status != ThresholdCodes::Status::Ok)
                 return codes.status == ThresholdCodes::Status::NoScale ? DecodeStatus::NoScale : DecodeStatus::OutOfRange;
             set.thresholdMv[c] = threshold;

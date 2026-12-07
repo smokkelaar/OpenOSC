@@ -445,6 +445,7 @@ private:
     void applyDecoder(const decoding::Settings &settings, uint32_t now); // Saved, the job and the view follow.
     // DECode: settings from a host (GitHub #217): applyDecoder, and an open decoder panel shows them.
     bool remoteDecoder(const decoding::Settings &settings, uint32_t now);
+    bool setupControlPilot(uint32_t now);
     void configureDecoder(); // prefs_' decoder to the job; Off: no job, no revocation callback.
     bool scopeFrame(scope::FrameLease &frame); // The record the trace shows next (displayData).
     void feedDecoder();  // Without a trace: the newest record to the job.

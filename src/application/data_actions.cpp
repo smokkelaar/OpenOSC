@@ -42,11 +42,16 @@ PreferencesResult ApplicationController::applyDataPreferences() {
     if (!result.mode) state_.mode = data_.measurementMode();
     Board::configurePe10(state_.mode == MeasurementMode::Generator);
     if (previousMeasurement != data_.measurementMode() && usb_) usb_->profileChanged(HAL_GetTick());
-    data_.selectInterleave(scope::InterleaveMode(prefs_.scope.interleave));
-    auto request = InstrumentState::scope(prefs_);
-    if (!request.frontend.enabled[unsigned(request.trigger.channel)])
-        request.trigger.channel = scope::Channel(unsigned(request.trigger.channel)^1);
-    result.scope = data_.configureScope(request);
+    const bool cp = prefs_.scope.decoder.enabled && prefs_.scope.decoder.protocol == decoding::Protocol::ControlPilot;
+    if (cp) {
+        result.scope = setupControlPilot(Board::milliseconds());
+    } else {
+        data_.selectInterleave(scope::InterleaveMode(prefs_.scope.interleave));
+        auto request = InstrumentState::scope(prefs_);
+        if (!request.frontend.enabled[unsigned(request.trigger.channel)])
+            request.trigger.channel = scope::Channel(unsigned(request.trigger.channel)^1);
+        result.scope = data_.configureScope(request);
+    }
     result.generator = data_.generator().configure(InstrumentState::generator(prefs_));
     if (result.generator) InstrumentState::capture(data_.generator().settings(),prefs_);
     result.meterRequested = data_.meterEnabled();

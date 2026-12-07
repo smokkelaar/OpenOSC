@@ -1,5 +1,6 @@
 #include "openosc/decode/cp_history.hpp"
 #include "openosc/acquisition/control_pilot.hpp"
+#include "openosc/acquisition/sample_plan.hpp"
 #include "openosc/decode/threshold.hpp"
 #include "openosc/decode/table_text.hpp"
 #include <cstring>
@@ -314,28 +315,35 @@ void test_current_limit_boundaries_and_invalid_frequency() {
 
 void test_cp_setup_replaces_previous_acquisition() {
     using namespace openosc::scope;
-    for (unsigned c : {0u, 1u}) {
-        openosc::ScopeRequest r;
-        r.setChannel(c, false);
-        r.frontend.coupling[c] = Coupling::Ac;
-        r.frontend.range[c] = 0;
-        r.frontend.position[c] = 150;
-        r.probeNumerator[c] = 10;
-        r.trigger.mode = TriggerMode::Single;
-        r.trigger.type = TriggerType::Width;
-        r.timebaseNs = 500000000;
-        r.recordPoints = RecordBudget::Maximum;
-        configureControlPilot(r, c);
-        TEST_ASSERT_TRUE(r.frontend.enabled[c] && !r.frontend.enabled[c ^ 1]);
-        TEST_ASSERT_TRUE(r.frontend.coupling[c] == Coupling::Dc);
-        TEST_ASSERT_EQUAL_UINT32(5000, VoltageRanges::millivolts(r.frontend.range[c]));
-        TEST_ASSERT_EQUAL_INT(80, r.frontend.position[c]);
-        TEST_ASSERT_EQUAL_UINT32(1, r.probeNumerator[c]);
-        TEST_ASSERT_TRUE(r.trigger.channel == Channel(c) && r.trigger.mode == TriggerMode::Auto && !r.trigger.qualified());
-        TEST_ASSERT_EQUAL_UINT32(1000000, r.timebaseNs);
-        TEST_ASSERT_EQUAL_UINT32(65536, r.depth());
-        TEST_ASSERT_FALSE(r.rolling());
-    }
+    constexpr unsigned c = 0;
+    openosc::ScopeRequest r;
+    r.setChannel(1, true);
+    r.setChannel(c, false);
+    r.frontend.coupling[c] = Coupling::Ac;
+    r.frontend.range[c] = 0;
+    r.frontend.position[c] = 150;
+    r.probeNumerator[c] = 10;
+    r.trigger.mode = TriggerMode::Single;
+    r.trigger.type = TriggerType::Width;
+    r.timebaseNs = 500000000;
+    r.recordPoints = RecordBudget::Maximum;
+    configureControlPilot(r);
+    TEST_ASSERT_TRUE(r.frontend.enabled[c] && !r.frontend.enabled[c ^ 1]);
+    TEST_ASSERT_TRUE(r.frontend.coupling[c] == Coupling::Dc);
+    TEST_ASSERT_EQUAL_UINT32(5000, VoltageRanges::millivolts(r.frontend.range[c]));
+    TEST_ASSERT_EQUAL_INT(80, r.frontend.position[c]);
+    TEST_ASSERT_EQUAL_UINT32(1, r.probeNumerator[c]);
+    TEST_ASSERT_TRUE(r.trigger.channel == Channel(c) && r.trigger.mode == TriggerMode::Auto && !r.trigger.qualified());
+    TEST_ASSERT_EQUAL_UINT32(500000, r.timebaseNs);
+    TEST_ASSERT_EQUAL_UINT32(131072, r.depth());
+    TEST_ASSERT_FALSE(r.rolling());
+    SamplePlan plan;
+    TEST_ASSERT_TRUE(SamplePlan::calculate(r.timebaseNs, r.depth(), 100000000, r.depth(), plan,
+                                           SamplePlan::FullSpeedHeadroom * 2, 2, r.windowPoints()));
+    TEST_ASSERT_TRUE(plan.rate.value() > 25e6 && double(plan.count) / plan.rate.value() >= 0.004);
+    const auto fs = unsigned(plan.rate.value());
+    const auto pwmResult = decodeSamples(pwm(fs, plan.count, 197), fs, 128);
+    TEST_ASSERT_EQUAL_UINT16(266, pwmResult.cpDutyPermille);
 }
 
 int main(int, char **) {

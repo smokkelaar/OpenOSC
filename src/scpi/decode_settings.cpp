@@ -190,6 +190,7 @@ void Engine::decodeSwitch(const Command &c, bool state) {
         if (p == Protocol::Off) s.enabled = 0;
         else { s.protocol = p; s.enabled = 1; }
     }
+    if (s.enabled && s.protocol == Protocol::ControlPilot) s.channel = 0;
     decodeApply(s);
 }
 bool Engine::decodeSettingsCommand(const Command &c) {
